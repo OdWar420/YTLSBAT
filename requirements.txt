@@ -1,0 +1,11 @@
+yt-dlp
+chat-downloader
+pandas
+numpy
+requests
+tqdm
+matplotlib
+plotly
+streamlit
+wordcloud
+pillow
