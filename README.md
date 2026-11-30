@@ -27,6 +27,7 @@ you want subscriber counts for the authors.
 | 🧭 **Fits your need?** | [Is this for you](#is-this-for-you) |
 | ⚡ **Install** | `pip install "ytlsbat[gui] @ git+https://github.com/OdWar420/YTLSBAT"` (or `pip install -r requirements.txt`, see [Windows quick start](#windows--cmd-quick-start)) |
 | 🔎 **Run** | `ytlsbat audit "<replay URL>" --out out`, then `ytlsbat gui` (the old `python YTLSBAT.py --url ...` and `streamlit run ytlsbat_gui.py` still work) |
+| 📡 **Live check** | `ytlsbat check "<live URL>" --minutes 15`: viewer count and chat side by side, chatters per 1,000 viewers (no API key) |
 | 🖼️ **See it** | [Screenshots](#screenshots) |
 | 🗺️ **Status** | [Honest status](#honest-status) |
 
