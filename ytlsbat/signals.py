@@ -103,6 +103,10 @@ def authors_stats(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame(columns=AUTHOR_COLUMNS)
     df = df[df['author'] != ''].copy()
+    if 'author_channel_id' not in df.columns:
+        df['author_channel_id'] = ''
+    if 'timestamp' not in df.columns:
+        df['timestamp'] = df['wall_ts'] - df['wall_ts'].min() if 'wall_ts' in df.columns else 0.0
     for c, default in (('is_owner', False), ('is_moderator', False), ('is_verified', False),
                        ('is_member', False), ('member_months', 0), ('default_avatar', False)):
         if c not in df.columns:

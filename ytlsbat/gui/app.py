@@ -214,7 +214,8 @@ elif source == "Live stream (URL)":
         minutes = st.slider("Minutes", 1, 30, 10, key="live_minutes")
     with col_b:
         live_btn = st.button("Start live check", key="start_live", type="primary", width="stretch")
-    st.caption("Reads the viewer count every minute while recording the chat. Keep this tab open until it finishes.")
+    st.caption("Reads the viewer count every minute while recording the chat. Keep this tab open until it finishes."
+               + (" Checks shorter than 5 minutes are noisy." if minutes < 5 else ""))
     if live_btn and lurl.strip():
         from ytlsbat.baseline import bucket, category_of, compare
         from ytlsbat.live import run_check
