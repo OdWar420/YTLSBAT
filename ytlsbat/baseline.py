@@ -212,7 +212,7 @@ def compare(metrics: dict, category: str, base: dict | None = None, min_n: int =
     bq = g.get('bot_like_share_of_viewer_msgs', {})
     if bshare is not None and bq.get('n'):
         pb = _percentile(bshare, bq)
-        if pb is not None and pb >= 0.90 and bshare > 0:
+        if pb is not None and pb >= 0.90 and bshare >= 0.15:
             sentences.append(f"{bshare * 100:.0f} % of the viewer chat came from bot-like accounts, more than "
                              f"{pb * 100:.0f} % of comparable streams (median {bq['q50'] * 100:.0f} %).")
     if metrics.get('unmatched_jumps'):

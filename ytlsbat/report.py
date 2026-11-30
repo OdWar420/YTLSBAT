@@ -311,8 +311,9 @@ Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer sample
 {live_coord}
 <h2>Most active chatters</h2>
 {'<table><tr><th>Author</th><th>Role</th><th>Messages</th><th>Suspicion</th><th>Why</th></tr>' + top + '</table>' if top else '<p><i>No chat during the check.</i></p>'}
-<p class="note">Chatters per 1,000 viewers = unique chatting viewers (channel staff and known chat bots excluded) during the
-check, divided by the average concurrent viewer count, times 1,000. Compare it with streams of a similar size: a very low
+<p class="note">Chatters per 1,000 viewers = how many different viewers wrote in the chat per minute (channel staff and
+known chat bots excluded), divided by the concurrent viewer count that minute, times 1,000, averaged over the check.
+Being a per-minute average, it does not depend on how long the check ran (5+ minutes recommended). Compare it with streams of a similar size: a very low
 value means many viewers who never interact. It is evidence to look closer, not proof on its own.</p>
 </body></html>"""
     path = os.path.join(outdir, 'live_report.html')
