@@ -21,6 +21,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from ytlsbat.score import bot_scores  # noqa: E402
+from ytlsbat.signals import STAFF_CLASSES  # noqa: E402
 
 # ---------------------------
 # App config & minimal CSS
@@ -430,6 +431,15 @@ if show_auth_panel and up_auth is not None:
     # Approximate bot_score if missing
     if 'bot_score' not in auth.columns:
         auth['bot_score'] = bot_scores(auth)
+    if 'author_class' not in auth.columns:  # authors.csv from YTLSBAT v1
+        auth['author_class'] = 'viewer'
+    staff_mask = auth['author_class'].isin(STAFF_CLASSES)
+    staff_ids = set(auth.loc[staff_mask, 'author_channel_id'].dropna().astype(str)) - {''}
+    staff_names = set(auth.loc[staff_mask, 'author'].dropna().astype(str))
+    overlay_threshold = float(min_bot_filter) if min_bot_filter > 0 else 3.0
+    flagged = auth[~staff_mask & (auth['bot_score'] >= overlay_threshold)]
+    sus_ids = set(flagged['author_channel_id'].dropna().astype(str)) - {''}
+    sus_names = set(flagged['author'].dropna().astype(str))
 
     # Friendly names
     rename_map = {
@@ -440,6 +450,14 @@ if show_auth_panel and up_auth is not None:
         'avg_len': 'Avg length (chars)',
         'repetition_ratio': 'Repeat share',
         'msg_entropy': 'Vocab variety',
+        'author_class': 'Role',
+        'gap_cv': 'Timing regularity (CV)',
+        'near_dup_ratio': 'Near-repeat share',
+        'emoji_only_ratio': 'Emoji-only share',
+        'default_avatar': 'Default avatar',
+        'autogen_handle': 'Auto-generated name',
+        'account_created': 'Account created',
+        'account_age_days': 'Account age (days)',
         'bot_score': 'Suspicion score (0–10)',
         'subs': 'Subscribers',
         'video_count': 'Video count',
@@ -447,8 +465,11 @@ if show_auth_panel and up_auth is not None:
     cols_existing = [c for c in rename_map if c in auth.columns]
     auth = auth.rename(columns={c: rename_map[c] for c in cols_existing})
 
+    # Hide raw helper columns the table does not need
+    auth = auth.drop(columns=[c for c in ('burstiness', 'is_owner', 'is_moderator', 'is_verified', 'is_member',
+                                         'member_months', 'hidden_subs') if c in auth.columns])
     # Drop always‑empty cols
-    for c in ['Subscribers', 'Video count']:
+    for c in ['Subscribers', 'Video count', 'Account created', 'Account age (days)']:
         if c in auth.columns and auth[c].isna().all():
             auth = auth.drop(columns=[c])
 
@@ -459,19 +480,23 @@ if show_auth_panel and up_auth is not None:
     st.dataframe(auth_f, width="stretch", hide_index=True)
 
     # Visible explainer
-    st.markdown("**How we estimate the suspicion score**\n\n- Frequent short repeats\n- Very fast timing between their messages\n- Low vocabulary variety\n\nHigher score means more likely to be automated.")
+    st.markdown("**How we estimate the suspicion score**\n\n- Frequent short repeats\n- Very fast timing between their messages\n- Low vocabulary variety\n\nHigher score means more likely to be automated. "
+                "**Role** shows the channel owner, moderators and known chat bots (StreamElements, Nightbot, ...): "
+                "they are automated or privileged by design and are never counted as bot-like viewers.")
 
     # Overlay: organic vs automated
     try:
-        sus_ids = set(auth_f.get('Author channel id', pd.Series([], dtype=str)).dropna().astype(str))
-        sus_names = set(auth_f.get('Author', pd.Series([], dtype=str)).dropna().astype(str))
         ids_col = df_v['author_channel_id'].fillna('').astype(str) if 'author_channel_id' in df_v.columns else pd.Series('', index=df_v.index)
-        sus_ids.discard('')
-        is_susp = ids_col.isin(sus_ids) | df_v['author'].fillna('').astype(str).isin(sus_names)
+        names_col = df_v['author'].fillna('').astype(str)
+        is_staff = ids_col.isin(staff_ids) | names_col.isin(staff_names)
+        is_susp = ~is_staff & (ids_col.isin(sus_ids) | names_col.isin(sus_names))
         df_s = df_v[is_susp]
-        df_o = df_v[~is_susp]
+        df_o = df_v[~is_susp & ~is_staff]
+        df_st = df_v[is_staff]
         act_s, _ = make_activity(df_s, actual_interval, max_intervals_cap, False)
         act_o, _ = make_activity(df_o, actual_interval, max_intervals_cap, False)
+        act_st, _ = make_activity(df_st, actual_interval, max_intervals_cap, False)
+        xdiv = {'Minutes': 60.0, 'Hours': 3600.0}.get(unit, 1.0)
 
         if not act_s.empty or not act_o.empty:
             if unit == "Seconds":
@@ -487,7 +512,9 @@ if show_auth_panel and up_auth is not None:
             if not act_o.empty:
                 fig2.add_trace(go.Scatter(x=x_o, y=act_o['count'], name='Most likely organic authors', mode='lines', line=dict(color="#1f77b4")))
             if not act_s.empty:
-                fig2.add_trace(go.Scatter(x=x_s, y=act_s['count'], name='Most likely automated/bot farms', mode='lines', line=dict(color="#d62728")))
+                fig2.add_trace(go.Scatter(x=x_s, y=act_s['count'], name=f'Most likely automated (score ≥ {overlay_threshold:g})', mode='lines', line=dict(color="#d62728")))
+            if not act_st.empty:
+                fig2.add_trace(go.Scatter(x=act_st['sec'] / xdiv, y=act_st['count'], name='Channel staff & chat bots', mode='lines', line=dict(color="#8a8a8a", dash='dot')))
             fig2.update_layout(title="Organic vs automated (messages per interval)", xaxis_title=unit, yaxis_title='Messages per interval', legend=dict(orientation='h', yanchor='top', y=-0.22, xanchor='left', x=0))
             st.plotly_chart(fig2, width="stretch")
     except Exception as e:
