@@ -52,7 +52,15 @@ def _ydl(opts: dict) -> YoutubeDL:
     return YoutubeDL(base)
 
 
-def fetch_video_metadata(url: str) -> dict:
+def fetch_video_metadata(url: str, prefer_cache: bool = False) -> dict:
+    """Video metadata via yt-dlp. With prefer_cache, reuse meta.json saved next to a cached chat."""
+    vid = video_id_from_url(url)
+    if prefer_cache and vid:
+        mp = cache_dir() / vid / 'meta.json'
+        if mp.exists() and (cache_dir() / vid / 'live_chat.json').exists():
+            meta = json.loads(mp.read_text(encoding='utf-8'))
+            meta['has_chat_replay'] = True
+            return meta
     with _ydl({'skip_download': True}) as ydl:
         info = ydl.extract_info(url, download=False)
     meta = {k: info.get(k) for k in META_FIELDS}

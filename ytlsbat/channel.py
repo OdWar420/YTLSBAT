@@ -45,7 +45,8 @@ def audit_stream(url: str, save: bool = True, refresh: bool = False) -> dict:
     from .store import save_audit
     meta = fetch_video_metadata(url)
     chat = fetch_chat_replay(url, meta, refresh=refresh)
-    auth = authors_stats(chat)
+    from .score import explain_scores
+    auth = explain_scores(authors_stats(chat))
     summ = stream_summary(chat, auth)
     coord = coordination_summary(chat, auth)['counts']
     views = meta.get('view_count') or 0

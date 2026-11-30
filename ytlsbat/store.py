@@ -77,11 +77,11 @@ def list_checks(path: str | Path | None = None, limit: int = 20, kind: str | Non
 
 def save_authors(con: sqlite3.Connection, video_id: str, stream_channel_id: str | None, auth) -> None:
     """Remember which accounts chatted in which stream (for cross-stream recurrence)."""
-    from .score import bot_scores
+    from .score import explain_scores
     if auth is None or auth.empty or not video_id:
         return
     a = auth[auth['author_channel_id'].astype(str) != ''].copy()
-    a['bot_score'] = bot_scores(a)
+    a['bot_score'] = (a if 'suspicion' in a.columns else explain_scores(a))['suspicion']
     con.executemany(
         "INSERT INTO authors_seen VALUES (?,?,?,?,?,?,?) ON CONFLICT(author_channel_id, video_id) DO UPDATE SET "
         "messages=excluded.messages, bot_score=excluded.bot_score, author_class=excluded.author_class, name=excluded.name",
