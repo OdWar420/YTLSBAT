@@ -121,9 +121,9 @@ def cmd_check(args: argparse.Namespace) -> int:
     print()
     print(f"  Average viewers ........... {m['avg_viewers'] or 0:,}  ({m['min_viewers'] or 0:,}-{m['max_viewers'] or 0:,})")
     print(f"  Viewers who chatted ....... {m['viewer_chatters']:,}")
-    print(f"  Chatters per 1,000 viewers  {m['chatters_per_1000_viewers']}")
+    print(f"  Chatters per 1,000 viewers  {m['chatters_per_1000_viewers'] if m.get('chat_available', True) else 'n/a (no live chat)'}")
     print(f"  Messages per minute ....... {m['messages_per_min']}")
-    print(f"  Bot-like share of chat .... {m['bot_like_share_of_viewer_msgs'] * 100:.0f} %")
+    print(f"  Bot-like share of chat .... {(m['bot_like_share_of_viewer_msgs'] or 0) * 100:.0f} %")
     print(f"  Viewer jumps chat ignored . {m['unmatched_jumps']}")
     print()
     for line in check.verdict['sentences']:
@@ -187,8 +187,9 @@ def cmd_baseline(args: argparse.Namespace) -> int:
     import json as _json
     from .baseline import aggregate, collect, load_baseline, local_baseline_rows
     if args.action == 'collect':
+        kw = {'queries': [q.strip() for q in args.queries.split(',') if q.strip()]} if args.queries else {}
         collect(n=args.streams, minutes=args.minutes, parallel=args.parallel,
-                workdir=os.path.join(args.out, 'baseline_runs'))
+                workdir=os.path.join(args.out, 'baseline_runs'), **kw)
         print(f'Local baseline now has {len(local_baseline_rows())} checks.')
     elif args.action == 'export':
         agg = aggregate(local_baseline_rows())
@@ -241,6 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument('--parallel', type=int, default=6, help='collect: checks at the same time (default 6)')
     b.add_argument('--out', default='out', help='collect: working directory')
     b.add_argument('--file', default='baseline.json', help='export: output file')
+    b.add_argument('--queries', help='collect: comma-separated YouTube searches used to find live streams')
     b.set_defaults(func=cmd_baseline)
 
     ch = sub.add_parser('channel', help="audit a channel's recent streams (replays) as a trend")

@@ -78,3 +78,14 @@ def test_not_live_is_refused(tmp_path):
     with pytest.raises(RuntimeError):
         run_check('u', minutes=1, workdir=tmp_path, sampler=lambda u: (None, {'live_status': 'was_live'}),
                   progress=lambda s: None)
+
+
+def test_no_live_chat_is_not_zero():
+    chat = pd.DataFrame(columns=['wall_ts', 'author', 'message'])
+    samples = pd.DataFrame({'wall_ts': [0, 60, 120], 'viewers': [5000, 5000, 5000]})
+    m, _ = live_metrics(chat, samples, 0, 180, chat_available=False)
+    assert m['chat_available'] is False and m['chatters_per_1000_viewers'] is None
+    from ytlsbat.baseline import aggregate, compare
+    v = compare(m, 'Other', {'groups': {}})
+    assert v['level'] == 'unknown' and 'no live chat' in v['sentences'][0]
+    assert aggregate([dict(m, category='Other', avg_viewers=5000)])['n_checks'] == 0

@@ -329,7 +329,7 @@ if live is not None:
         k[1].metric("Average viewers", f"{m.get('avg_viewers') or 0:,}")
         k[2].metric("Viewers who chatted", f"{m.get('viewer_chatters', 0):,}")
         k[3].metric("Messages / min", m.get('messages_per_min'))
-        k[4].metric("Bot-like share", f"{m.get('bot_like_share_of_viewer_msgs', 0) * 100:.0f} %")
+        k[4].metric("Bot-like share", f"{(m.get('bot_like_share_of_viewer_msgs') or 0) * 100:.0f} %")
         mins = live.minutes
         if not mins.empty:
             fig = go.Figure()

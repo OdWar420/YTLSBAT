@@ -302,7 +302,7 @@ Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer sample
 <div class="k"><div class="big">{m.get('avg_viewers') or 0:,}</div>average viewers ({m.get('min_viewers') or 0:,}–{m.get('max_viewers') or 0:,})</div>
 <div class="k"><div class="big">{m.get('viewer_chatters', 0):,}</div>viewers who chatted</div>
 <div class="k"><div class="big">{m.get('messages_per_min', 0)}</div>messages per minute</div>
-<div class="k"><div class="big">{m.get('bot_like_share_of_viewer_msgs', 0) * 100:.0f} %</div>of viewer chat from bot-like accounts</div>
+<div class="k"><div class="big">{(m.get('bot_like_share_of_viewer_msgs') or 0) * 100:.0f} %</div>of viewer chat from bot-like accounts</div>
 </div>
 {verdict_html}
 {f'<img src="{img}">' if img else ''}

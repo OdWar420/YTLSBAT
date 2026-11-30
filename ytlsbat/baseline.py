@@ -82,8 +82,9 @@ def collect(n: int = 20, minutes: float = 5, parallel: int = 6, queries=DEFAULT_
             workdir: str | Path = 'baseline_runs', progress=print, db=None) -> list[dict]:
     """Run live checks on n currently live streams (spread over sizes) and store them as baseline."""
     from .live import run_check
-    from .store import save_live_check
-    streams = pick_spread(find_live_streams(queries), n)
+    from .store import list_checks, save_live_check
+    already = {r['video_id'] for r in list_checks(db, limit=100_000, kind='baseline')}
+    streams = pick_spread([s for s in find_live_streams(queries) if s['id'] not in already], n)
     progress(f'[baseline] {len(streams)} live streams picked, {minutes:g} min each, {parallel} at a time')
     results = []
 
@@ -122,6 +123,7 @@ def _summarise(values: list[float]) -> dict:
 def aggregate(metric_rows: list[dict]) -> dict:
     """Quantiles per (category, bucket), per category, and overall. No names or IDs."""
     groups: dict[str, list[dict]] = {}
+    metric_rows = [m for m in metric_rows if m.get('chat_available', True) and m.get('chatters_per_1000_viewers') is not None]
     for m in metric_rows:
         cat, b = m.get('category') or 'Other', m.get('bucket') or bucket(m.get('avg_viewers'))
         if not b:
@@ -179,6 +181,10 @@ def _percentile(value: float, q: dict) -> float | None:
 def compare(metrics: dict, category: str, base: dict | None = None, min_n: int = 5) -> dict:
     """Place a live check in the baseline and phrase the result in plain sentences."""
     base = base or load_baseline()
+    if metrics.get('chat_available') is False:
+        return {'level': 'unknown', 'baseline_source': base.get('source'),
+                'sentences': ['This stream has no live chat (disabled or members-only), so its viewers cannot be '
+                              'compared with chat activity.']}
     b = bucket(metrics.get('avg_viewers'))
     groups = base.get('groups', {})
     for key, label in ((f'{category}|{b}', f'{category} streams with {b} viewers'),
