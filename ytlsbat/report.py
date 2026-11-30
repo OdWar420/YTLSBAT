@@ -112,7 +112,7 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
     # Bot score
     if not auth_df.empty and 'messages' in auth_df.columns:
         adf = auth_df.copy()
-        adf = adf if 'suspicion' in adf.columns else explain_scores(adf)
+        adf = adf if 'suspicion' in adf.columns else explain_scores(adf, df_chat)
         is_staff = adf['author_class'].isin(STAFF_CLASSES) if 'author_class' in adf.columns else pd.Series(False, index=adf.index)
         topbots = adf[~is_staff & (adf['suspicion'] > 0)].sort_values(['suspicion', 'messages'], ascending=False)
         staff = adf[is_staff].sort_values('messages', ascending=False)
@@ -266,7 +266,7 @@ def render_live_report(check, outdir: str) -> str:
     top = ''
     if check.authors is not None and not check.authors.empty:
         a = check.authors.sort_values('messages', ascending=False).head(15)
-        a = a if 'suspicion' in a.columns else explain_scores(a)
+        a = a if 'suspicion' in a.columns else explain_scores(a, check.chat)
         top = ''.join(f"<tr><td>{esc(r.author)}</td><td>{esc(r.author_class)}</td><td>{int(r.messages)}</td>"
                       f"<td>{int(r.suspicion)}</td><td>{esc(r.reasons)}</td></tr>" for r in a.itertuples())
     cpk = m.get('chatters_per_1000_viewers')
