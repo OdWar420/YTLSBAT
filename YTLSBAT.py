@@ -14,15 +14,15 @@ Note on quota reset: Google/YouTube Data API daily quotas reset at midnight
 Pacific Time (PT), not your local timezone.
 
 Usage examples
-  python ytlive_audit.py --url "https://www.youtube.com/watch?v=ID" --out out \
+  python YTLSBAT.py --url "https://www.youtube.com/watch?v=ID" --out out \
     --api-key $YT_API_KEY --batch-size 50 --max-units 9900
 
   # non-interactive (auto-yes) with tighter cap
-  python ytlive_audit.py --url "..." --out out --api-key $YT_API_KEY \
+  python YTLSBAT.py --url "..." --out out --api-key $YT_API_KEY \
     --yes --batch-size 40 --max-units 200
 
   # dry-run: only estimate API usage, do not call API
-  python ytlive_audit.py --url "..." --out out --api-key $YT_API_KEY --dry-run
+  python YTLSBAT.py --url "..." --out out --api-key $YT_API_KEY --dry-run
 
 """
 import argparse
@@ -33,6 +33,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime
 
@@ -48,11 +49,6 @@ except Exception as e:
     print("[FATAL] yt-dlp not installed. pip install yt-dlp", file=sys.stderr)
     raise
 
-try:
-    from chat_downloader import ChatDownloader
-except Exception as e:
-    print("[FATAL] chat-downloader not installed. pip install chat-downloader", file=sys.stderr)
-    raise
 
 # --------------------------- Helpers ---------------------------
 
@@ -125,33 +121,144 @@ def fetch_video_metadata(url: str) -> dict:
     }
 
 
-def fetch_chat_replay(url: str) -> pd.DataFrame:
-    chat = ChatDownloader().get_chat(url)
+CHAT_COLUMNS = ['timestamp', 'time_text', 'author', 'author_channel_id', 'message', 'type']
+
+# YouTube renderer name -> message type (same names chat-downloader used)
+RENDERER_TYPES = {
+    'liveChatTextMessageRenderer': 'text_message',
+    'liveChatPaidMessageRenderer': 'paid_message',
+    'liveChatPaidStickerRenderer': 'paid_sticker',
+    'liveChatMembershipItemRenderer': 'membership_item',
+    'liveChatSponsorshipsGiftPurchaseAnnouncementRenderer': 'membership_gift_purchase',
+    'liveChatSponsorshipsGiftRedemptionAnnouncementRenderer': 'membership_gift_redemption',
+}
+
+
+def _runs_to_text(node) -> str:
+    """Flatten a YouTube 'runs' / 'simpleText' node; emojis become their shortcut or the emoji itself."""
+    if not node:
+        return ''
+    if 'simpleText' in node:
+        return node['simpleText']
+    parts = []
+    for run in node.get('runs', []):
+        if 'text' in run:
+            parts.append(run['text'])
+        elif 'emoji' in run:
+            emoji = run['emoji']
+            if emoji.get('isCustomEmoji'):
+                shortcuts = emoji.get('shortcuts') or []
+                parts.append(shortcuts[0] if shortcuts else '')
+            else:
+                parts.append(emoji.get('emojiId', ''))
+    return ''.join(parts)
+
+
+def _time_text_to_seconds(text: str):
+    """'-9:27' -> -567.0, '1:02:03' -> 3723.0; None if unparseable."""
+    if not text:
+        return None
+    neg = text.startswith('-')
+    try:
+        parts = [int(p) for p in text.lstrip('-').split(':')]
+    except ValueError:
+        return None
+    secs = 0
+    for p in parts:
+        secs = secs * 60 + p
+    return float(-secs if neg else secs)
+
+
+def _unwrap_renderer(item: dict):
+    """Return (renderer_name, renderer_dict) for a chat item, unwrapping gift-purchase headers."""
+    for name, rend in item.items():
+        if name == 'liveChatSponsorshipsGiftPurchaseAnnouncementRenderer':
+            header = (rend.get('header') or {}).get('liveChatSponsorshipsHeaderRenderer', {})
+            merged = dict(header)
+            merged.setdefault('authorExternalChannelId', rend.get('authorExternalChannelId'))
+            merged.setdefault('timestampUsec', rend.get('timestampUsec'))
+            merged['message'] = header.get('primaryText')
+            return name, merged
+        return name, rend
+    return None, None
+
+
+def parse_live_chat_json(path: str) -> pd.DataFrame:
+    """Parse a yt-dlp *.live_chat.json file (one JSON object per line)."""
     rows = []
-    for item in tqdm(chat, desc="Downloading chat", unit="msg", mininterval=0.5):
-        try:
-            ts = item.get('timestamp')
-            ttext = item.get('time_text')
-            author = (item.get('author') or {}).get('name')
-            author_id = (item.get('author') or {}).get('id')
-            # message may be list of runs
-            msg = ''
-            if isinstance(item.get('message'), list):
-                msg = ''.join(p.get('text', '') for p in item['message'])
-            elif isinstance(item.get('message'), str):
-                msg = item.get('message', '')
-            mtype = item.get('message_type') or item.get('type')
-            rows.append((ts, ttext, author, author_id, msg, mtype))
-        except Exception:
-            continue
-    df = pd.DataFrame(rows, columns=['timestamp','time_text','author','author_channel_id','message','type'])
+    with open(path, encoding='utf-8') as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            replay = obj.get('replayChatItemAction', {})
+            offset_ms = replay.get('videoOffsetTimeMsec')
+            for action in replay.get('actions', []):
+                item = (action.get('addChatItemAction') or {}).get('item')
+                if not item:
+                    continue
+                name, rend = _unwrap_renderer(item)
+                mtype = RENDERER_TYPES.get(name)
+                if mtype is None:  # placeholders, engagement banners, etc.
+                    continue
+                msg = _runs_to_text(rend.get('message'))
+                if not msg and mtype == 'membership_item':
+                    msg = _runs_to_text(rend.get('headerSubtext'))
+                if mtype == 'paid_message':
+                    amount = _runs_to_text(rend.get('purchaseAmountText'))
+                    msg = f"[{amount}] {msg}".strip()
+                time_text = _runs_to_text(rend.get('timestampText'))
+                ts = float(offset_ms) / 1000.0 if offset_ms is not None else np.nan
+                if time_text.startswith('-'):
+                    # pre-stream (waiting room) chat: YouTube reports offset 0, use the negative time text
+                    ts = _time_text_to_seconds(time_text) or ts
+                rows.append((
+                    ts,
+                    time_text,
+                    _runs_to_text(rend.get('authorName')),
+                    rend.get('authorExternalChannelId') or '',
+                    msg,
+                    mtype,
+                ))
+    df = pd.DataFrame(rows, columns=CHAT_COLUMNS)
     if df.empty:
         return df
     df['timestamp'] = df['timestamp'].astype(float)
     df['message'] = df['message'].fillna('').astype(str)
     df['author'] = df['author'].fillna('')
     df['author_channel_id'] = df['author_channel_id'].fillna('')
-    return df
+    return df.sort_values('timestamp', kind='stable').reset_index(drop=True)
+
+
+def fetch_chat_replay(url: str, meta: dict | None = None) -> pd.DataFrame:
+    """Download the chat replay with yt-dlp (live_chat subtitle track) and parse it.
+
+    timestamp = seconds since the stream started (video offset).
+    """
+    if meta is not None and meta.get('live_status') in ('is_live', 'is_upcoming'):
+        raise RuntimeError(f"stream is {meta['live_status']}; chat replay is only available after the stream has ended")
+    with tempfile.TemporaryDirectory(prefix='ytlsbat_') as tmp:
+        ydl_opts = {
+            'skip_download': True,
+            'writesubtitles': True,
+            'subtitleslangs': ['live_chat'],
+            'outtmpl': os.path.join(tmp, '%(id)s.%(ext)s'),
+            'quiet': True,
+            'no_warnings': True,
+            'noprogress': True,
+        }
+        with YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+        if 'live_chat' not in (info.get('subtitles') or {}):
+            raise RuntimeError('video does not have a chat replay')
+        files = [f for f in os.listdir(tmp) if f.endswith('.live_chat.json')]
+        if not files:
+            raise RuntimeError('yt-dlp did not produce a live_chat.json file')
+        return parse_live_chat_json(os.path.join(tmp, files[0]))
 
 # --------------------------- Analysis ---------------------------
 
@@ -172,6 +279,7 @@ def minute_bins(df: pd.DataFrame) -> pd.DataFrame:
 def authors_stats(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame(columns=['author','author_channel_id','messages','avg_gap_s','repetition_ratio','msg_entropy','avg_len'])
+    df = df[df['author'] != '']
     def metrics(sub):
         sub = sub.sort_values('timestamp')
         gaps = np.diff(sub['timestamp'].values)
@@ -182,7 +290,7 @@ def authors_stats(df: pd.DataFrame) -> pd.DataFrame:
         avg_len = float(np.mean([len(m) for m in sub['message'].tolist()])) if len(sub) else 0.0
         return pd.Series({'messages': len(sub), 'avg_gap_s': avg_gap, 'repetition_ratio': rep, 'msg_entropy': ent, 'avg_len': avg_len})
     return (
-        df.groupby(['author','author_channel_id'], dropna=False)
+        df.groupby(['author','author_channel_id'], dropna=False)[['timestamp', 'message']]
           .apply(metrics)
           .reset_index()
     )
@@ -281,21 +389,28 @@ def enrich_authors_with_api(auth_df: pd.DataFrame, api_key: str | None,
         if used_calls >= allowed_calls:
             break
         chunk = ids[i:i+batch_size]
-        url = (
-            "https://www.googleapis.com/youtube/v3/channels?part=statistics&id="
-            + ','.join(chunk)
-            + f"&key={api_key}"
-        )
         try:
-            r = requests.get(url, timeout=20)
+            r = requests.get(
+                "https://www.googleapis.com/youtube/v3/channels",
+                params={'part': 'statistics', 'id': ','.join(chunk), 'key': api_key},
+                timeout=20,
+            )
             data = r.json()
+            if 'error' in data:
+                err = data['error']
+                reason = ((err.get('errors') or [{}])[0]).get('reason', '')
+                print(f"[API] Error {err.get('code')}: {err.get('message')} ({reason})")
+                if reason in ('quotaExceeded', 'dailyLimitExceeded', 'keyInvalid', 'forbidden') or err.get('code') in (400, 403):
+                    print("[API] Stopping enrichment; continuing without further API data.")
+                    used_calls += 1
+                    break
             for item in data.get('items', []):
                 cid = item['id']
                 st = item.get('statistics', {})
-                subs_map[cid] = int(st.get('subscriberCount', '0')) if 'subscriberCount' in st else np.nan
-                vids_map[cid] = int(st.get('videoCount', '0')) if 'videoCount' in st else np.nan
+                subs_map[cid] = int(st['subscriberCount']) if 'subscriberCount' in st else np.nan
+                vids_map[cid] = int(st['videoCount']) if 'videoCount' in st else np.nan
         except Exception as e:
-            print(f"[API] Warning: request failed: {e}")
+            print(f"[API] Warning: request failed ({type(e).__name__})")
         used_calls += 1
         # hard stop if we ever exceed max_units (defensive)
         if used_calls >= max_units:
@@ -436,10 +551,11 @@ def main():
 
     print('[2/6] Downloading chat replay...')
     try:
-        df_chat = fetch_chat_replay(args.url)
+        df_chat = fetch_chat_replay(args.url, meta)
+        print(f'       {len(df_chat)} chat messages')
     except Exception as e:
         print(f'[WARN] Chat replay not available or failed: {e}')
-        df_chat = pd.DataFrame(columns=['timestamp','time_text','author','author_channel_id','message','type'])
+        df_chat = pd.DataFrame(columns=CHAT_COLUMNS)
 
     chat_csv = os.path.join(args.out, 'chat.csv')
     df_chat.to_csv(chat_csv, index=False)

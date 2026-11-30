@@ -319,7 +319,7 @@ if up_auth is not None and not st.session_state["authors_loaded"]:
     # st.experimental_rerun()  # removed in modern Streamlit
     st.rerun()
 if up_chat is None:
-    st.info("Upload a chat.csv exported by YTLBAT.py to begin.")
+    st.info("Upload a chat.csv exported by YTLSBAT.py to begin.")
     ui_log("Waiting for chat.csv upload…")
     st.stop()
 
@@ -420,7 +420,7 @@ with st.container():
             ))
             fig.update_layout(yaxis2=dict(title='Ad / self‑promo %', overlaying='y', side='right', rangemode='tozero'))
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 # ---------------------------
 # Top Messages, Find‑in‑chat & who‑said‑it
@@ -436,7 +436,7 @@ with st.container():
         rx = re.compile('|'.join(map(re.escape, qws)), re.IGNORECASE)
         found = df_v[df_v['message_n'].str.contains(rx, na=False)]['message_n'].value_counts().reset_index()
         found.columns = ['message', 'count']
-        st.dataframe(found, use_container_width=True, hide_index=True)
+        st.dataframe(found, width="stretch", hide_index=True)
 
     common_trivial = ['w', 'ww', 'www', 'yo', 'hi', '1', 'gg', 'me']
     exclude_sel = st.multiselect("Exclude these from ranking (optional)", options=common_trivial, default=[])
@@ -454,7 +454,7 @@ with st.container():
         vc = vc.head(int(top_limit))
     top = vc.reset_index(); top.columns = ['message','count']
     top.index = np.arange(1, len(top)+1)
-    st.dataframe(top, use_container_width=True, hide_index=True)
+    st.dataframe(top, width="stretch", hide_index=True)
 
     sel_msg = st.selectbox("See who said a message", options=top['message'].tolist() if not top.empty else [])
     if sel_msg:
@@ -462,7 +462,7 @@ with st.container():
         breakdown.columns = ['author', 'times']
         breakdown.index = np.arange(1, len(breakdown) + 1)
         st.caption(f"Message: {sel_msg}")
-        st.dataframe(breakdown, use_container_width=True, hide_index=True)
+        st.dataframe(breakdown, width="stretch", hide_index=True)
 
 # ---------------------------
 # Author analytics (when authors.csv present)
@@ -510,7 +510,7 @@ if show_auth_panel and up_auth is not None:
     auth_f = auth[filt].copy().sort_values(['Suspicion score (0–10)','Messages'], ascending=False)
     auth_f.insert(0, '#', np.arange(1, len(auth_f)+1))
 
-    st.dataframe(auth_f, use_container_width=True, hide_index=True)
+    st.dataframe(auth_f, width="stretch", hide_index=True)
 
     # Visible explainer
     st.markdown("**How we estimate the suspicion score**\n\n- Frequent short repeats\n- Very fast timing between their messages\n- Low vocabulary variety\n\nHigher score means more likely to be automated.")
@@ -541,7 +541,7 @@ if show_auth_panel and up_auth is not None:
             if not act_s.empty:
                 fig2.add_trace(go.Scatter(x=x_s, y=act_s['count'], name='Most likely automated/bot farms', mode='lines', line=dict(color="#d62728")))
             fig2.update_layout(title="Organic vs automated (messages per interval)", xaxis_title=unit, yaxis_title='Messages per interval', legend=dict(orientation='h'))
-            st.plotly_chart(fig2, use_container_width=True)
+            st.plotly_chart(fig2, width="stretch")
     except Exception as e:
         st.warning(f"Could not build overlay: {e}")
 
@@ -621,7 +621,7 @@ with st.container():
         bg = 'black' if wc_dark else 'white'
         wc = WordCloud(width=2200, height=1100, background_color=bg, colormap='tab20').generate(" ".join(text_series))
         img = Image.fromarray(wc.to_array())
-        st.image(img, use_column_width=True)
+        st.image(img, width="stretch")
         buf_png = io.BytesIO(); img.save(buf_png, format='PNG'); buf_png.seek(0)
         st.download_button("Download word cloud (PNG)", buf_png.getvalue(), file_name="wordcloud.png", mime="image/png")
 
