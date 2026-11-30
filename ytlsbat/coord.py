@@ -26,8 +26,9 @@ def _viewer_chat(chat: pd.DataFrame, auth: pd.DataFrame | None) -> pd.DataFrame:
     if auth is not None and not auth.empty and 'author_class' in auth.columns:
         staff = set(auth.loc[auth['author_class'].isin(STAFF_CLASSES), 'author'])
         c = c[~c['author'].isin(staff)]
-    if 'is_moderator' in c.columns:
-        c = c[~(c['is_moderator'].astype(bool) | c.get('is_owner', False).astype(bool))]
+    for col in ('is_moderator', 'is_owner'):
+        if col in c.columns:  # missing badge info (NaN) means "no badge", not True
+            c = c[~c[col].fillna(False).astype(bool)]
     return c[~c['author'].map(is_known_chat_bot)]
 
 
@@ -38,7 +39,7 @@ def _token_key(msg: str) -> str:
 
 
 def copy_bursts(chat: pd.DataFrame, auth: pd.DataFrame | None = None, window_s: float = 20,
-                min_accounts: int = 4, min_key_len: int = 6) -> pd.DataFrame:
+                min_accounts: int = 4, min_key_len: int = 6, with_authors: bool = False) -> pd.DataFrame:
     """Same/near-same message from >= min_accounts distinct viewer accounts within window_s seconds."""
     c = _viewer_chat(chat, auth)
     if c.empty:
@@ -66,10 +67,11 @@ def copy_bursts(chat: pd.DataFrame, auth: pd.DataFrame | None = None, window_s: 
                     out.append({'text': seg['message'].iloc[0][:80], 'accounts': seg['author'].nunique(),
                                 'messages': len(seg), 'start_s': round(float(seg['timestamp'].min()), 1),
                                 'span_s': round(float(seg['timestamp'].max() - seg['timestamp'].min()), 1),
-                                '_authors': frozenset(seg['author'])})
+                                'member_set': frozenset(seg['author'])})
                     break
+    cols = BURST_COLUMNS + (['member_set'] if with_authors else [])
     if not out:
-        return pd.DataFrame(columns=BURST_COLUMNS)
+        return pd.DataFrame(columns=cols)
     df = pd.DataFrame(out).sort_values(['accounts', 'messages'], ascending=False)
     # The two key passes and overlapping windows often find the same burst: keep the biggest one.
     kept = []
@@ -78,7 +80,18 @@ def copy_bursts(chat: pd.DataFrame, auth: pd.DataFrame | None = None, window_s: 
         if any(k[0] == key and a <= k[2] and b >= k[1] for k in kept):
             continue
         kept.append((key, a, b, r.Index))
-    return df.loc[[k[3] for k in kept], BURST_COLUMNS].reset_index(drop=True)
+    return df.loc[[k[3] for k in kept], cols].reset_index(drop=True)
+
+
+def burst_participation(chat: pd.DataFrame, auth: pd.DataFrame | None = None) -> dict[str, tuple[int, int]]:
+    """author -> (number of copy bursts joined, largest burst size)."""
+    out: dict[str, tuple[int, int]] = {}
+    b = copy_bursts(chat, auth, with_authors=True)
+    for r in b.itertuples():
+        for a in r.member_set:
+            n, big = out.get(a, (0, 0))
+            out[a] = (n + 1, max(big, int(r.accounts)))
+    return out
 
 
 def synchronized_presence(chat: pd.DataFrame, auth: pd.DataFrame | None = None, min_accounts: int = 5,

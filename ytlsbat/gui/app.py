@@ -139,7 +139,7 @@ def analyse(chat: pd.DataFrame, auth: pd.DataFrame | None = None):
     if auth is None:
         auth = authors_stats(chat)
     if 'suspicion' not in auth.columns:
-        auth = explain_scores(auth)
+        auth = explain_scores(auth, chat)
     return auth
 
 
@@ -273,7 +273,7 @@ else:
     if 'author_class' not in auth.columns:
         auth['author_class'] = 'viewer'
     if 'suspicion' not in auth.columns:
-        auth = explain_scores(auth) if {'messages', 'avg_len'}.issubset(auth.columns) else auth.assign(
+        auth = explain_scores(auth, df) if {'messages', 'avg_len'}.issubset(auth.columns) else auth.assign(
             suspicion=(bot_scores(auth) * 100 / 7).clip(0, 100).round(), reasons='(v1 authors.csv)')
 for c in ('author', 'author_channel_id'):
     auth[c] = auth[c].fillna('').astype(str) if c in auth.columns else ''

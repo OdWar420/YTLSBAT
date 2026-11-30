@@ -151,7 +151,7 @@ def stream_summary(df_chat: pd.DataFrame, auth: pd.DataFrame, bot_threshold: flo
     if df_chat.empty or auth.empty:
         return {'messages': 0, 'authors': 0}
     bot_threshold = SCORE_THRESHOLD if bot_threshold is None else bot_threshold
-    a = auth if 'suspicion' in auth.columns else explain_scores(auth)
+    a = auth if 'suspicion' in auth.columns else explain_scores(auth, df_chat)
     staff = a['author_class'].isin(STAFF_CLASSES) if 'author_class' in a.columns else pd.Series(False, index=a.index)
     viewers = a[~staff]
     flagged = viewers[viewers['suspicion'] >= bot_threshold]

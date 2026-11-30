@@ -62,7 +62,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
     enriched_df, used_units, planned_calls, used_api = enrich_authors_with_api(
         auth_df, args.api_key or None, args.batch_size, args.max_units, args.yes, args.dry_run)
     from .score import explain_scores
-    enriched_df = explain_scores(enriched_df) if not enriched_df.empty else enriched_df
+    enriched_df = explain_scores(enriched_df, df_chat) if not enriched_df.empty else enriched_df
     authors_csv = os.path.join(args.out, 'authors.csv')
     enriched_df.to_csv(authors_csv, index=False)
 
@@ -105,7 +105,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     check.chat.to_csv(os.path.join(args.out, 'chat.csv'), index=False)
     if not check.authors.empty:
         from .score import explain_scores
-        check.authors = explain_scores(check.authors)
+        check.authors = explain_scores(check.authors, check.chat)
         check.authors.to_csv(os.path.join(args.out, 'authors.csv'), index=False)
     from .baseline import bucket, category_of, compare
     check.metrics['category'] = category_of(check.meta)

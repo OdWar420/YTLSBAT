@@ -54,8 +54,9 @@ def explain_account(row) -> tuple[int, list[str]]:
     """Suspicion score 0-100 for one author row, with the reasons that produced it.
 
     Points (capped at 100): repetition up to 30, short messages 15, fast cadence 10, clockwork
-    timing 15, low variety 10, volume up to 10, default avatar 5, auto-generated name 5,
-    new account 10. Members, verified channels and old accounts get points taken off.
+    timing 15, low variety 10, volume up to 10, copy bursts 25-35, default avatar 5,
+    auto-generated name 5, new account 10. Members, verified channels and old accounts get
+    points taken off.
     """
     n = _num(row, 'messages', 0)
     pts, why = 0.0, []
@@ -79,6 +80,11 @@ def explain_account(row) -> tuple[int, list[str]]:
     if n >= 20:
         p = min(n / 100, 1.0) * 10
         pts += p; why.append(f'{int(n)} messages')
+    bursts = int(_num(row, 'copy_bursts', 0) or 0)
+    if bursts:
+        pts += min(35, 25 + 5 * (bursts - 1))
+        why.append(f"posted the same line as {int(_num(row, 'copy_burst_size', 0)) - 1}+ other accounts within seconds"
+                   + (f' ({bursts}×)' if bursts > 1 else ''))
     if bool(row.get('default_avatar', False)) and pts > 0:
         pts += 5; why.append('default avatar')
     if bool(row.get('autogen_handle', False)) and pts > 0:
@@ -96,9 +102,18 @@ def explain_account(row) -> tuple[int, list[str]]:
     return int(round(max(0.0, min(100.0, pts)))), why
 
 
-def explain_scores(auth: pd.DataFrame) -> pd.DataFrame:
-    """Add 'suspicion' (0-100) and 'reasons' columns to an authors table."""
+def explain_scores(auth: pd.DataFrame, chat: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Add 'suspicion' (0-100) and 'reasons' columns to an authors table.
+
+    Pass the chat as well to include coordination: accounts that join copy bursts (the same line
+    from several accounts within seconds) get points, because farm accounts often look normal alone.
+    """
     out = auth.copy()
+    if chat is not None and not chat.empty and not out.empty:
+        from .coord import burst_participation
+        part = burst_participation(chat, out)
+        out['copy_bursts'] = out['author'].map(lambda a: part.get(a, (0, 0))[0])
+        out['copy_burst_size'] = out['author'].map(lambda a: part.get(a, (0, 0))[1])
     res = [explain_account(r) for r in out.to_dict('records')]
     out['suspicion'] = [r[0] for r in res]
     out['reasons'] = ['; '.join(r[1]) for r in res]
