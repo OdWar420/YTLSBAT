@@ -42,13 +42,13 @@ def upsert_stream(con: sqlite3.Connection, meta: dict) -> None:
         (meta.get('id'), meta.get('title'), meta.get('channel_id'), meta.get('uploader'), now, now))
 
 
-def save_live_check(check, path: str | Path | None = None) -> int:
+def save_live_check(check, path: str | Path | None = None, kind: str = 'live') -> int:
     """Persist a LiveCheck (stream, metrics, viewer samples); returns the check id."""
     with connect(path) as con:
         upsert_stream(con, check.meta)
         cur = con.execute(
             "INSERT INTO checks(video_id, kind, started, ended, metrics, created) VALUES (?,?,?,?,?,?)",
-            (check.meta.get('id'), 'live', check.meta.get('check_started'), check.meta.get('check_ended'),
+            (check.meta.get('id'), kind, check.meta.get('check_started'), check.meta.get('check_ended'),
              json.dumps(check.metrics, default=str), time.time()))
         cid = cur.lastrowid
         con.executemany("INSERT INTO samples(check_id, wall_ts, viewers) VALUES (?,?,?)",
@@ -57,10 +57,12 @@ def save_live_check(check, path: str | Path | None = None) -> int:
         return cid
 
 
-def list_checks(path: str | Path | None = None, limit: int = 20) -> list[dict]:
+def list_checks(path: str | Path | None = None, limit: int = 20, kind: str | None = None) -> list[dict]:
+    where, params = ('WHERE c.kind = ?', [kind]) if kind else ('', [])
     with connect(path) as con:
         rows = con.execute(
             "SELECT c.id, c.video_id, s.title, c.kind, c.started, c.metrics FROM checks c "
-            "LEFT JOIN streams s ON s.video_id = c.video_id ORDER BY c.id DESC LIMIT ?", (limit,)).fetchall()
+            f"LEFT JOIN streams s ON s.video_id = c.video_id {where} ORDER BY c.id DESC LIMIT ?",
+            (*params, limit)).fetchall()
     return [{'id': r[0], 'video_id': r[1], 'title': r[2], 'kind': r[3], 'started': r[4],
              'metrics': json.loads(r[5] or '{}')} for r in rows]
