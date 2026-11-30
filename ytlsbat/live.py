@@ -50,6 +50,7 @@ def sample_viewers(url: str, ydl=None) -> tuple[int | None, dict]:
             ydl.close()
     keep = {k: info.get(k) for k in ('id', 'title', 'uploader', 'channel_id', 'live_status', 'categories',
                                      'concurrent_view_count', 'view_count', 'webpage_url')}
+    keep['has_live_chat'] = 'live_chat' in (info.get('subtitles') or {})
     return info.get('concurrent_view_count'), keep
 
 
@@ -95,8 +96,12 @@ def _step_jumps(minutes: pd.DataFrame, rel: float = 0.25, abs_min: int = 200) ->
     return out
 
 
-def live_metrics(chat: pd.DataFrame, samples: pd.DataFrame, t0: float, t1: float) -> tuple[dict, pd.DataFrame]:
-    """Viewer-vs-chat metrics for the window [t0, t1] (wall-clock seconds)."""
+def live_metrics(chat: pd.DataFrame, samples: pd.DataFrame, t0: float, t1: float,
+                 chat_available: bool = True) -> tuple[dict, pd.DataFrame]:
+    """Viewer-vs-chat metrics for the window [t0, t1] (wall-clock seconds).
+
+    chat_available=False means the stream has no live chat (disabled or members-only): chat-based
+    ratios are then None, never 0, so such streams are not mistaken for silent audiences."""
     s = samples.dropna(subset=['viewers']).sort_values('wall_ts')
     c = chat[(chat['wall_ts'] >= t0) & (chat['wall_ts'] <= t1)].copy() if not chat.empty else chat.copy()
     duration_min = max((t1 - t0) / 60.0, 1e-9)
@@ -140,6 +145,11 @@ def live_metrics(chat: pd.DataFrame, samples: pd.DataFrame, t0: float, t1: float
         'viewer_jumps': _step_jumps(minutes),
     }
     metrics['unmatched_jumps'] = sum(1 for j in metrics['viewer_jumps'] if not j['chat_follows'])
+    metrics['chat_available'] = bool(chat_available)
+    if not chat_available:
+        for k in ('chatters_per_1000_viewers', 'messages_per_min_per_1000_viewers', 'bot_like_share_of_viewer_msgs'):
+            metrics[k] = None
+        metrics['unmatched_jumps'] = 0
     return metrics, minutes
 
 
@@ -193,7 +203,10 @@ def run_check(url: str, minutes: float = 15, interval: float = 60, workdir: str 
     path = find_chat_file(chatdir)
     chat = parse_live_chat_json(str(path)) if path else pd.DataFrame(columns=['wall_ts', 'author', 'message'])
     sdf = pd.DataFrame(samples, columns=SAMPLE_COLUMNS)
-    metrics, per_min = live_metrics(chat, sdf, t0, t1)
+    chat_available = path is not None and meta.get('has_live_chat', True) is not False
+    if not chat_available:
+        progress('[live] this stream has no live chat (disabled or members-only)')
+    metrics, per_min = live_metrics(chat, sdf, t0, t1, chat_available=chat_available)
     win = chat[(chat['wall_ts'] >= t0) & (chat['wall_ts'] <= t1)] if not chat.empty else chat
     meta = dict(meta, check_started=t0, check_ended=t1)
     return LiveCheck(meta=meta, samples=sdf, chat=win.reset_index(drop=True),
