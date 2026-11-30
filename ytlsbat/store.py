@@ -18,7 +18,13 @@ CREATE TABLE IF NOT EXISTS checks (
 CREATE TABLE IF NOT EXISTS samples (
     check_id INTEGER NOT NULL, wall_ts REAL NOT NULL, viewers INTEGER
 );
+CREATE TABLE IF NOT EXISTS authors_seen (
+    author_channel_id TEXT NOT NULL, name TEXT, video_id TEXT NOT NULL, stream_channel_id TEXT,
+    messages INTEGER, bot_score REAL, author_class TEXT,
+    PRIMARY KEY (author_channel_id, video_id)
+);
 CREATE INDEX IF NOT EXISTS idx_checks_video ON checks(video_id);
+CREATE INDEX IF NOT EXISTS idx_seen_author ON authors_seen(author_channel_id);
 CREATE INDEX IF NOT EXISTS idx_samples_check ON samples(check_id);
 """
 
@@ -51,6 +57,7 @@ def save_live_check(check, path: str | Path | None = None, kind: str = 'live') -
             (check.meta.get('id'), kind, check.meta.get('check_started'), check.meta.get('check_ended'),
              json.dumps(check.metrics, default=str), time.time()))
         cid = cur.lastrowid
+        save_authors(con, check.meta.get('id'), check.meta.get('channel_id'), check.authors)
         con.executemany("INSERT INTO samples(check_id, wall_ts, viewers) VALUES (?,?,?)",
                         [(cid, float(r.wall_ts), None if r.viewers is None or r.viewers != r.viewers else int(r.viewers))
                          for r in check.samples.itertuples()])
@@ -66,3 +73,45 @@ def list_checks(path: str | Path | None = None, limit: int = 20, kind: str | Non
             (*params, limit)).fetchall()
     return [{'id': r[0], 'video_id': r[1], 'title': r[2], 'kind': r[3], 'started': r[4],
              'metrics': json.loads(r[5] or '{}')} for r in rows]
+
+
+def save_authors(con: sqlite3.Connection, video_id: str, stream_channel_id: str | None, auth) -> None:
+    """Remember which accounts chatted in which stream (for cross-stream recurrence)."""
+    from .score import bot_scores
+    if auth is None or auth.empty or not video_id:
+        return
+    a = auth[auth['author_channel_id'].astype(str) != ''].copy()
+    a['bot_score'] = bot_scores(a)
+    con.executemany(
+        "INSERT INTO authors_seen VALUES (?,?,?,?,?,?,?) ON CONFLICT(author_channel_id, video_id) DO UPDATE SET "
+        "messages=excluded.messages, bot_score=excluded.bot_score, author_class=excluded.author_class, name=excluded.name",
+        [(r.author_channel_id, r.author, video_id, stream_channel_id, int(r.messages), float(r.bot_score),
+          getattr(r, 'author_class', 'viewer')) for r in a.itertuples()])
+
+
+def save_audit(meta: dict, auth, metrics: dict, path: str | Path | None = None) -> int | None:
+    """Persist a replay audit (stream, summary metrics, authors)."""
+    if not meta.get('id'):
+        return None
+    with connect(path) as con:
+        upsert_stream(con, meta)
+        cur = con.execute(
+            "INSERT INTO checks(video_id, kind, started, ended, metrics, created) VALUES (?,?,?,?,?,?)",
+            (meta['id'], 'audit', meta.get('release_timestamp'), None, json.dumps(metrics, default=str), time.time()))
+        save_authors(con, meta['id'], meta.get('channel_id'), auth)
+        return cur.lastrowid
+
+
+def recurring_accounts(path: str | Path | None = None, min_streams: int = 3, min_channels: int = 2,
+                       limit: int = 100) -> list[dict]:
+    """Viewer accounts seen chatting in many stored streams across different channels."""
+    with connect(path) as con:
+        rows = con.execute(
+            "SELECT author_channel_id, MAX(name), COUNT(DISTINCT video_id), COUNT(DISTINCT stream_channel_id), "
+            "SUM(messages), AVG(bot_score), GROUP_CONCAT(DISTINCT stream_channel_id) FROM authors_seen "
+            "WHERE author_class = 'viewer' GROUP BY author_channel_id "
+            "HAVING COUNT(DISTINCT video_id) >= ? AND COUNT(DISTINCT stream_channel_id) >= ? "
+            "ORDER BY COUNT(DISTINCT stream_channel_id) DESC, COUNT(DISTINCT video_id) DESC, AVG(bot_score) DESC LIMIT ?",
+            (min_streams, min_channels, limit)).fetchall()
+    return [{'author_channel_id': r[0], 'name': r[1], 'streams': r[2], 'channels': r[3], 'messages': r[4],
+             'avg_bot_score': round(r[5] or 0, 2), 'stream_channels': (r[6] or '').split(',')} for r in rows]
