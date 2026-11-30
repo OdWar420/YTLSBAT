@@ -103,6 +103,10 @@ def authors_stats(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame(columns=AUTHOR_COLUMNS)
     df = df[df['author'] != ''].copy()
+    if 'author_channel_id' not in df.columns:
+        df['author_channel_id'] = ''
+    if 'timestamp' not in df.columns:
+        df['timestamp'] = df['wall_ts'] - df['wall_ts'].min() if 'wall_ts' in df.columns else 0.0
     for c, default in (('is_owner', False), ('is_moderator', False), ('is_verified', False),
                        ('is_member', False), ('member_months', 0), ('default_avatar', False)):
         if c not in df.columns:
@@ -151,7 +155,7 @@ def stream_summary(df_chat: pd.DataFrame, auth: pd.DataFrame, bot_threshold: flo
     if df_chat.empty or auth.empty:
         return {'messages': 0, 'authors': 0}
     bot_threshold = SCORE_THRESHOLD if bot_threshold is None else bot_threshold
-    a = auth if 'suspicion' in auth.columns else explain_scores(auth)
+    a = auth if 'suspicion' in auth.columns else explain_scores(auth, df_chat)
     staff = a['author_class'].isin(STAFF_CLASSES) if 'author_class' in a.columns else pd.Series(False, index=a.index)
     viewers = a[~staff]
     flagged = viewers[viewers['suspicion'] >= bot_threshold]

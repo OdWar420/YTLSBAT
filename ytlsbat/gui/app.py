@@ -139,7 +139,7 @@ def analyse(chat: pd.DataFrame, auth: pd.DataFrame | None = None):
     if auth is None:
         auth = authors_stats(chat)
     if 'suspicion' not in auth.columns:
-        auth = explain_scores(auth)
+        auth = explain_scores(auth, chat)
     return auth
 
 
@@ -214,7 +214,8 @@ elif source == "Live stream (URL)":
         minutes = st.slider("Minutes", 1, 30, 10, key="live_minutes")
     with col_b:
         live_btn = st.button("Start live check", key="start_live", type="primary", width="stretch")
-    st.caption("Reads the viewer count every minute while recording the chat. Keep this tab open until it finishes.")
+    st.caption("Reads the viewer count every minute while recording the chat. Keep this tab open until it finishes."
+               + (" Checks shorter than 5 minutes are noisy." if minutes < 5 else ""))
     if live_btn and lurl.strip():
         from ytlsbat.baseline import bucket, category_of, compare
         from ytlsbat.live import run_check
@@ -273,7 +274,7 @@ else:
     if 'author_class' not in auth.columns:
         auth['author_class'] = 'viewer'
     if 'suspicion' not in auth.columns:
-        auth = explain_scores(auth) if {'messages', 'avg_len'}.issubset(auth.columns) else auth.assign(
+        auth = explain_scores(auth, df) if {'messages', 'avg_len'}.issubset(auth.columns) else auth.assign(
             suspicion=(bot_scores(auth) * 100 / 7).clip(0, 100).round(), reasons='(v1 authors.csv)')
 for c in ('author', 'author_channel_id'):
     auth[c] = auth[c].fillna('').astype(str) if c in auth.columns else ''
@@ -329,7 +330,7 @@ if live is not None:
         k[1].metric("Average viewers", f"{m.get('avg_viewers') or 0:,}")
         k[2].metric("Viewers who chatted", f"{m.get('viewer_chatters', 0):,}")
         k[3].metric("Messages / min", m.get('messages_per_min'))
-        k[4].metric("Bot-like share", f"{m.get('bot_like_share_of_viewer_msgs', 0) * 100:.0f} %")
+        k[4].metric("Bot-like share", f"{(m.get('bot_like_share_of_viewer_msgs') or 0) * 100:.0f} %")
         mins = live.minutes
         if not mins.empty:
             fig = go.Figure()
@@ -339,7 +340,8 @@ if live is not None:
                                      mode='lines+markers', line=dict(color='#1f77b4', width=3)))
             fig.update_layout(title="Viewers vs chatters", xaxis_title="Minute of the check",
                               yaxis=dict(title='Viewers', rangemode='tozero'),
-                              yaxis2=dict(title='Chatters', overlaying='y', side='right', rangemode='tozero', showgrid=False),
+                              yaxis2=dict(title='Chatters', overlaying='y', side='right', rangemode='tozero', showgrid=False,
+                                          tickformat=',d', dtick=max(1, int(np.ceil(float(mins['chatters'].max() or 1) / 5)))),
                               legend=legend_below())
             st.plotly_chart(fig, width="stretch")
         if m.get('viewer_jumps'):

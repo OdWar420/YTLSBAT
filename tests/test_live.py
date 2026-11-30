@@ -13,8 +13,21 @@ def test_live_metrics_on_fixture(live_file):
     m, mins = live_metrics(chat, samples, t0, t1)
     assert m['avg_viewers'] == 8038
     assert m['viewer_chatters'] == chat['author'].nunique()
-    assert m['chatters_per_1000_viewers'] == round(m['viewer_chatters'] / 8037.5 * 1000, 2)
+    assert m['window_chatters_per_1000_viewers'] == round(m['viewer_chatters'] / 8037.5 * 1000, 2)
+    per_min = (mins['viewer_chatters'] / mins['viewers'] * 1000).mean()
+    assert m['chatters_per_1000_viewers'] == round(per_min, 2)
     assert len(mins) >= 4 and mins['messages'].sum() == m['messages']
+
+
+def test_ratio_does_not_grow_with_check_length():
+    # 10 new chatters every minute, 5,000 viewers: per-minute ratio stays 2.0 whether the check is 2 or 10 minutes
+    rows = [{'wall_ts': 60 * mm + i, 'author': f'@a{mm}_{i}', 'message': 'hi'} for mm in range(10) for i in range(10)]
+    chat = pd.DataFrame(rows)
+    samples = pd.DataFrame({'wall_ts': [60 * mm for mm in range(10)], 'viewers': [5000] * 10})
+    short, _ = live_metrics(chat, samples, 0, 120)
+    long, _ = live_metrics(chat, samples, 0, 600)
+    assert short['chatters_per_1000_viewers'] == long['chatters_per_1000_viewers'] == 2.0
+    assert long['window_chatters_per_1000_viewers'] > short['window_chatters_per_1000_viewers']
 
 
 def test_jump_detection():
@@ -78,3 +91,14 @@ def test_not_live_is_refused(tmp_path):
     with pytest.raises(RuntimeError):
         run_check('u', minutes=1, workdir=tmp_path, sampler=lambda u: (None, {'live_status': 'was_live'}),
                   progress=lambda s: None)
+
+
+def test_no_live_chat_is_not_zero():
+    chat = pd.DataFrame(columns=['wall_ts', 'author', 'message'])
+    samples = pd.DataFrame({'wall_ts': [0, 60, 120], 'viewers': [5000, 5000, 5000]})
+    m, _ = live_metrics(chat, samples, 0, 180, chat_available=False)
+    assert m['chat_available'] is False and m['chatters_per_1000_viewers'] is None
+    from ytlsbat.baseline import aggregate, compare
+    v = compare(m, 'Other', {'groups': {}})
+    assert v['level'] == 'unknown' and 'no live chat' in v['sentences'][0]
+    assert aggregate([dict(m, category='Other', avg_viewers=5000)])['n_checks'] == 0

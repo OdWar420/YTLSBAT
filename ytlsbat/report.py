@@ -112,7 +112,7 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
     # Bot score
     if not auth_df.empty and 'messages' in auth_df.columns:
         adf = auth_df.copy()
-        adf = adf if 'suspicion' in adf.columns else explain_scores(adf)
+        adf = adf if 'suspicion' in adf.columns else explain_scores(adf, df_chat)
         is_staff = adf['author_class'].isin(STAFF_CLASSES) if 'author_class' in adf.columns else pd.Series(False, index=adf.index)
         topbots = adf[~is_staff & (adf['suspicion'] > 0)].sort_values(['suspicion', 'messages'], ascending=False)
         staff = adf[is_staff].sort_values('messages', ascending=False)
@@ -249,6 +249,7 @@ def render_live_report(check, outdir: str) -> str:
         ax1.set_ylim(0, vmax * 1.25)
         ax2.set_ylim(0, max(float(mins['chatters'].max()), 1.0) * 1.25)
         ax1.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax2.yaxis.set_major_locator(MaxNLocator(integer=True))
         ax1.set_xlabel('Minute of the check')
         ax1.set_ylabel('Concurrent viewers (line)', color='#1f77b4')
         ax2.set_ylabel('Chatters per minute (bars)', color='#a87a35')
@@ -266,7 +267,7 @@ def render_live_report(check, outdir: str) -> str:
     top = ''
     if check.authors is not None and not check.authors.empty:
         a = check.authors.sort_values('messages', ascending=False).head(15)
-        a = a if 'suspicion' in a.columns else explain_scores(a)
+        a = a if 'suspicion' in a.columns else explain_scores(a, check.chat)
         top = ''.join(f"<tr><td>{esc(r.author)}</td><td>{esc(r.author_class)}</td><td>{int(r.messages)}</td>"
                       f"<td>{int(r.suspicion)}</td><td>{esc(r.reasons)}</td></tr>" for r in a.itertuples())
     cpk = m.get('chatters_per_1000_viewers')
@@ -302,7 +303,7 @@ Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer sample
 <div class="k"><div class="big">{m.get('avg_viewers') or 0:,}</div>average viewers ({m.get('min_viewers') or 0:,}–{m.get('max_viewers') or 0:,})</div>
 <div class="k"><div class="big">{m.get('viewer_chatters', 0):,}</div>viewers who chatted</div>
 <div class="k"><div class="big">{m.get('messages_per_min', 0)}</div>messages per minute</div>
-<div class="k"><div class="big">{m.get('bot_like_share_of_viewer_msgs', 0) * 100:.0f} %</div>of viewer chat from bot-like accounts</div>
+<div class="k"><div class="big">{(m.get('bot_like_share_of_viewer_msgs') or 0) * 100:.0f} %</div>of viewer chat from bot-like accounts</div>
 </div>
 {verdict_html}
 {f'<img src="{img}">' if img else ''}
@@ -311,8 +312,9 @@ Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer sample
 {live_coord}
 <h2>Most active chatters</h2>
 {'<table><tr><th>Author</th><th>Role</th><th>Messages</th><th>Suspicion</th><th>Why</th></tr>' + top + '</table>' if top else '<p><i>No chat during the check.</i></p>'}
-<p class="note">Chatters per 1,000 viewers = unique chatting viewers (channel staff and known chat bots excluded) during the
-check, divided by the average concurrent viewer count, times 1,000. Compare it with streams of a similar size: a very low
+<p class="note">Chatters per 1,000 viewers = how many different viewers wrote in the chat per minute (channel staff and
+known chat bots excluded), divided by the concurrent viewer count that minute, times 1,000, averaged over the check.
+Being a per-minute average, it does not depend on how long the check ran (5+ minutes recommended). Compare it with streams of a similar size: a very low
 value means many viewers who never interact. It is evidence to look closer, not proof on its own.</p>
 </body></html>"""
     path = os.path.join(outdir, 'live_report.html')

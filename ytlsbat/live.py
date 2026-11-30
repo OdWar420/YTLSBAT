@@ -50,6 +50,7 @@ def sample_viewers(url: str, ydl=None) -> tuple[int | None, dict]:
             ydl.close()
     keep = {k: info.get(k) for k in ('id', 'title', 'uploader', 'channel_id', 'live_status', 'categories',
                                      'concurrent_view_count', 'view_count', 'webpage_url')}
+    keep['has_live_chat'] = 'live_chat' in (info.get('subtitles') or {})
     return info.get('concurrent_view_count'), keep
 
 
@@ -95,11 +96,25 @@ def _step_jumps(minutes: pd.DataFrame, rel: float = 0.25, abs_min: int = 200) ->
     return out
 
 
-def live_metrics(chat: pd.DataFrame, samples: pd.DataFrame, t0: float, t1: float) -> tuple[dict, pd.DataFrame]:
-    """Viewer-vs-chat metrics for the window [t0, t1] (wall-clock seconds)."""
+def _per_minute_ratio(minutes: pd.DataFrame, chat: pd.DataFrame, staff_names: set) -> float | None:
+    if minutes.empty or 'viewer_chatters' not in minutes.columns:
+        return None
+    r = (minutes['viewer_chatters'] / minutes['viewers'] * 1000).replace([np.inf, -np.inf], np.nan).dropna()
+    return round(float(r.mean()), 2) if len(r) else None
+
+
+def live_metrics(chat: pd.DataFrame, samples: pd.DataFrame, t0: float, t1: float,
+                 chat_available: bool = True) -> tuple[dict, pd.DataFrame]:
+    """Viewer-vs-chat metrics for the window [t0, t1] (wall-clock seconds).
+
+    chat_available=False means the stream has no live chat (disabled or members-only): chat-based
+    ratios are then None, never 0, so such streams are not mistaken for silent audiences."""
     s = samples.dropna(subset=['viewers']).sort_values('wall_ts')
     c = chat[(chat['wall_ts'] >= t0) & (chat['wall_ts'] <= t1)].copy() if not chat.empty else chat.copy()
     duration_min = max((t1 - t0) / 60.0, 1e-9)
+
+    auth = authors_stats(c) if not c.empty else pd.DataFrame()
+    staff_names = set(auth.loc[auth['author_class'] != 'viewer', 'author']) if not auth.empty else set()
 
     n_min = max(1, int(np.ceil(duration_min)))
     if n_min > 1 and (t1 - t0) - 60 * (n_min - 1) < 30:  # drop a trailing stub shorter than 30 s
@@ -113,15 +128,15 @@ def live_metrics(chat: pd.DataFrame, samples: pd.DataFrame, t0: float, t1: float
             sv = s.iloc[[int((s['wall_ts'] - (a + b) / 2).abs().argmin())]]['viewers']
         viewers = float(sv.mean()) if not sv.empty else np.nan
         chatters = int(win['author'].nunique()) if not win.empty else 0
+        vchat = int(win.loc[~win['author'].isin(staff_names), 'author'].nunique()) if not win.empty else 0
         rows.append({'minute': k, 'viewers': viewers, 'messages': int(len(win)), 'chatters': chatters,
-                     'chatters_per_1000': (chatters / viewers * 1000) if viewers and viewers > 0 else np.nan})
+                     'viewer_chatters': vchat,
+                     'chatters_per_1000': (vchat / viewers * 1000) if viewers and viewers > 0 else np.nan})
     minutes = pd.DataFrame(rows)
 
     avg_v = float(s['viewers'].mean()) if not s.empty else np.nan
     uniq = int(c['author'].nunique()) if not c.empty else 0
-    auth = authors_stats(c) if not c.empty else pd.DataFrame()
     summ = stream_summary(c, auth) if not c.empty else {}
-    staff_names = set(auth.loc[auth['author_class'] != 'viewer', 'author']) if not auth.empty else set()
     viewer_chatters = len(set(c['author']) - staff_names) if not c.empty else 0
     metrics = {
         'duration_min': round(duration_min, 1),
@@ -133,13 +148,22 @@ def live_metrics(chat: pd.DataFrame, samples: pd.DataFrame, t0: float, t1: float
         'messages_per_min': round(len(c) / duration_min, 1),
         'unique_chatters': uniq,
         'viewer_chatters': viewer_chatters,
-        'chatters_per_1000_viewers': round(viewer_chatters / avg_v * 1000, 2) if avg_v and avg_v > 0 else None,
+        # Length-independent: average over the minutes of (different viewers chatting that minute / viewers).
+        # Unique chatters over the whole window grow with the length of the check, so they are kept
+        # only as 'window_chatters_per_1000_viewers' for information.
+        'chatters_per_1000_viewers': _per_minute_ratio(minutes, c, staff_names),
+        'window_chatters_per_1000_viewers': round(viewer_chatters / avg_v * 1000, 2) if avg_v and avg_v > 0 else None,
         'messages_per_min_per_1000_viewers': round(len(c) / duration_min / avg_v * 1000, 2) if avg_v and avg_v > 0 else None,
         'bot_like_share_of_viewer_msgs': round(summ.get('bot_like_share_of_viewer_msgs', 0.0), 3),
         'staff_messages': summ.get('staff_messages', 0),
         'viewer_jumps': _step_jumps(minutes),
     }
     metrics['unmatched_jumps'] = sum(1 for j in metrics['viewer_jumps'] if not j['chat_follows'])
+    metrics['chat_available'] = bool(chat_available)
+    if not chat_available:
+        for k in ('chatters_per_1000_viewers', 'messages_per_min_per_1000_viewers', 'bot_like_share_of_viewer_msgs'):
+            metrics[k] = None
+        metrics['unmatched_jumps'] = 0
     return metrics, minutes
 
 
@@ -193,7 +217,10 @@ def run_check(url: str, minutes: float = 15, interval: float = 60, workdir: str 
     path = find_chat_file(chatdir)
     chat = parse_live_chat_json(str(path)) if path else pd.DataFrame(columns=['wall_ts', 'author', 'message'])
     sdf = pd.DataFrame(samples, columns=SAMPLE_COLUMNS)
-    metrics, per_min = live_metrics(chat, sdf, t0, t1)
+    chat_available = path is not None and meta.get('has_live_chat', True) is not False
+    if not chat_available:
+        progress('[live] this stream has no live chat (disabled or members-only)')
+    metrics, per_min = live_metrics(chat, sdf, t0, t1, chat_available=chat_available)
     win = chat[(chat['wall_ts'] >= t0) & (chat['wall_ts'] <= t1)] if not chat.empty else chat
     meta = dict(meta, check_started=t0, check_ended=t1)
     return LiveCheck(meta=meta, samples=sdf, chat=win.reset_index(drop=True),
