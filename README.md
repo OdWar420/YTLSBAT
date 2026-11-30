@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white">
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white">
   <img alt="yt-dlp" src="https://img.shields.io/badge/chat%20via-yt--dlp-d9aa55?style=for-the-badge&logo=youtube&logoColor=white">
   <img alt="Streamlit GUI" src="https://img.shields.io/badge/GUI-Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white">
   <img alt="Windows, Linux, macOS" src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux%20%7C%20macOS-17130d?style=for-the-badge">
@@ -25,8 +25,8 @@ you want subscriber counts for the authors.
 | | |
 |---|---|
 | 🧭 **Fits your need?** | [Is this for you](#is-this-for-you) |
-| ⚡ **Install** | `pip install -r requirements.txt`, then [Windows quick start](#windows--cmd-quick-start) |
-| 🔎 **Run** | `python YTLSBAT.py --url "<replay URL>" --out out`, then `streamlit run ytlsbat_gui.py` |
+| ⚡ **Install** | `pip install "ytlsbat[gui] @ git+https://github.com/OdWar420/YTLSBAT"` (or `pip install -r requirements.txt`, see [Windows quick start](#windows--cmd-quick-start)) |
+| 🔎 **Run** | `ytlsbat audit "<replay URL>" --out out`, then `ytlsbat gui` (the old `python YTLSBAT.py --url ...` and `streamlit run ytlsbat_gui.py` still work) |
 | 🖼️ **See it** | [Screenshots](#screenshots) |
 | 🗺️ **Status** | [Honest status](#honest-status) |
 
@@ -45,7 +45,7 @@ you want subscriber counts for the authors.
   (the chat replay only exists after the stream has ended).
 - [ ] You are a **sponsor, agency or streamer** who wants numbers to go with a gut feeling, or a moderator
   who wants to see when the spam waves hit.
-- [ ] You can run **Python 3.10+** and a couple of commands in a terminal (Windows steps below).
+- [ ] You can run **Python 3.11+** and a couple of commands in a terminal (Windows steps below).
 - [ ] *(Optional)* a free **YouTube Data API key** if you also want subscriber and video counts per author.
 
 ## What it does
@@ -93,7 +93,7 @@ Below are two ways to install and run on Windows. **We recommend Python’s buil
 Conda works, but is heavier and can be slower to solve environments.
 
 ### Option A — Using `venv` (recommended)
-1) **Install Python 3.10+** from python.org and check it’s on PATH:
+1) **Install Python 3.11+** from python.org and check it’s on PATH:
    ```cmd
    python --version
    ```
@@ -184,7 +184,7 @@ streamlit run ytlsbat_gui.py
 
 ---
 ## TL;DR (Quick Start)
-1) **Install** Python 3.10+ and run:
+1) **Install** Python 3.11+ and run:
    ```bash
    pip install -r requirements.txt
    ```
@@ -202,7 +202,7 @@ streamlit run ytlsbat_gui.py
 
 ---
 ## Installation & Environment
-- **Python**: 3.10 or newer.
+- **Python**: 3.11 or newer (yt-dlp requires it).
 - **Install deps** (from the supplied `requirements.txt`):
   ```bash
   python -m venv .venv && source .venv/bin/activate  # (Windows: .venv\Scripts\activate)
