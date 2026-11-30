@@ -66,6 +66,10 @@ def cmd_audit(args: argparse.Namespace) -> int:
 
     print('[5/6] Rendering report...')
     report_path = render_report(meta, df_chat, ts_df, enriched_df, top_repeated_phrases(df_chat), args.out)
+    if meta.get('id') and not df_chat.empty and not getattr(args, 'no_store', False):
+        from .signals import stream_summary
+        from .store import save_audit
+        save_audit(meta, enriched_df, stream_summary(df_chat, enriched_df))
 
     print('[6/6] Done.')
     print('Outputs:')
@@ -118,8 +122,40 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_channel(args: argparse.Namespace) -> int:
+    from .channel import audit_channel
+    from .report import render_channel_report
+    os.makedirs(args.out, exist_ok=True)
+    trend = audit_channel(args.channel, last=args.last)
+    trend.to_csv(os.path.join(args.out, 'channel_trend.csv'), index=False)
+    path = render_channel_report(args.channel, trend, args.out)
+    print(f'Report: {path}')
+    return 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    from .channel import audit_stream
+    rows = [audit_stream(u) for u in args.urls]
+    keys = ['date', 'views', 'duration_min', 'messages', 'viewer_chatters', 'chatters_per_1000_views',
+            'bot_like_share', 'copy_bursts', 'staff_messages']
+    width = max(len(k) for k in keys)
+    print(' ' * width + ''.join(f'  {str(r["title"] or r["video_id"])[:22]:>22}' for r in rows))
+    for k in keys:
+        print(f'{k:<{width}}' + ''.join(f'  {str(r[k]):>22}' for r in rows))
+    return 0
+
+
 def cmd_db(args: argparse.Namespace) -> int:
-    from .store import db_path, list_checks
+    from .store import db_path, list_checks, recurring_accounts
+    if args.action == 'recurring':
+        rows = recurring_accounts(min_streams=args.min_streams, min_channels=args.min_channels)
+        if not rows:
+            print('No account seen in that many streams/channels yet (audit more streams first).')
+            return 0
+        print(f"{'account':<28} {'streams':>7} {'channels':>8} {'msgs':>6} {'avg score':>9}")
+        for r in rows:
+            print(f"{str(r['name'])[:28]:<28} {r['streams']:>7} {r['channels']:>8} {r['messages']:>6} {r['avg_bot_score']:>9}")
+        return 0
     rows = list_checks(limit=args.limit)
     if not rows:
         print(f'No checks stored yet ({db_path()}).')
@@ -169,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument('--chat-file', help='analyse a local yt-dlp live_chat.json instead of downloading')
     a.add_argument('--out', default='out', help='output directory (default: out)')
     a.add_argument('--refresh', action='store_true', help='re-download even if the chat is cached')
+    a.add_argument('--no-store', action='store_true', help='do not save the result in the local database')
     _add_api_args(a)
     a.set_defaults(func=cmd_audit)
 
@@ -189,8 +226,21 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument('--file', default='baseline.json', help='export: output file')
     b.set_defaults(func=cmd_baseline)
 
-    d = sub.add_parser('db', help='list stored checks')
+    ch = sub.add_parser('channel', help="audit a channel's recent streams (replays) as a trend")
+    ch.add_argument('channel', help='@handle, channel URL or channel ID')
+    ch.add_argument('--last', type=int, default=10, help='number of past streams (default 10)')
+    ch.add_argument('--out', default='out', help='output directory (default: out)')
+    ch.set_defaults(func=cmd_channel)
+
+    cp = sub.add_parser('compare', help='compare finished streams side by side')
+    cp.add_argument('urls', nargs='+', help='two or more replay URLs')
+    cp.set_defaults(func=cmd_compare)
+
+    d = sub.add_parser('db', help='stored checks; `db recurring` lists accounts seen across many streams')
+    d.add_argument('action', nargs='?', choices=['list', 'recurring'], default='list')
     d.add_argument('--limit', type=int, default=20)
+    d.add_argument('--min-streams', type=int, default=3)
+    d.add_argument('--min-channels', type=int, default=2)
     d.set_defaults(func=cmd_db)
 
     g = sub.add_parser('gui', help='open the Streamlit GUI')
