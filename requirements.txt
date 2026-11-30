@@ -1,10 +1,10 @@
+# Same as `pip install -e .[gui]`; kept for the README's requirements.txt flow.
 yt-dlp>=2026.11.23
 pandas>=2.2
 numpy>=1.26
 requests
-tqdm
 matplotlib
-plotly
 streamlit>=1.50
+plotly
 wordcloud
 pillow

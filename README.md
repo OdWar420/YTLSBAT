@@ -25,8 +25,8 @@ you want subscriber counts for the authors.
 | | |
 |---|---|
 | 🧭 **Fits your need?** | [Is this for you](#is-this-for-you) |
-| ⚡ **Install** | `pip install -r requirements.txt`, then [Windows quick start](#windows--cmd-quick-start) |
-| 🔎 **Run** | `python YTLSBAT.py --url "<replay URL>" --out out`, then `streamlit run ytlsbat_gui.py` |
+| ⚡ **Install** | `pip install "ytlsbat[gui] @ git+https://github.com/OdWar420/YTLSBAT"` (or `pip install -r requirements.txt`, see [Windows quick start](#windows--cmd-quick-start)) |
+| 🔎 **Run** | `ytlsbat audit "<replay URL>" --out out`, then `ytlsbat gui` (the old `python YTLSBAT.py --url ...` and `streamlit run ytlsbat_gui.py` still work) |
 | 🖼️ **See it** | [Screenshots](#screenshots) |
 | 🗺️ **Status** | [Honest status](#honest-status) |
 

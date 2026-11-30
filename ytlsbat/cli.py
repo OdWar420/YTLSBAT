@@ -1,0 +1,120 @@
+"""Command line interface: ``ytlsbat <command>``."""
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from . import __version__
+
+
+def _add_api_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument('--api-key', default=os.environ.get('YT_API_KEY', ''), help='YouTube Data API v3 key (optional; or env YT_API_KEY)')
+    p.add_argument('--batch-size', type=int, default=50, help='channels.list batch size (1..50)')
+    p.add_argument('--max-units', type=int, default=9900, help='hard ceiling on API units (1 unit per call)')
+    p.add_argument('--yes', action='store_true', help='do not prompt before API calls')
+    p.add_argument('--dry-run', action='store_true', help='estimate API usage, do not call the API')
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    from .enrich import enrich_authors_with_api
+    from .parse import CHAT_COLUMNS, parse_live_chat_json
+    from .report import render_report
+    from .signals import authors_stats, minute_bins, top_repeated_phrases
+
+    if not args.url and not args.chat_file:
+        print('error: give a URL or --chat-file', file=sys.stderr)
+        return 2
+    os.makedirs(args.out, exist_ok=True)
+
+    meta: dict = {}
+    if args.chat_file:
+        print(f'[1/6] Using local chat file {args.chat_file}')
+        df_chat = parse_live_chat_json(args.chat_file)
+        print('[2/6] (no download)')
+    else:
+        from .fetch import fetch_chat_replay, fetch_video_metadata
+        print('[1/6] Fetching video metadata...')
+        meta = fetch_video_metadata(args.url)
+        print('[2/6] Downloading chat replay (cached after the first run)...')
+        try:
+            df_chat = fetch_chat_replay(args.url, meta, refresh=args.refresh)
+        except Exception as e:  # keep going so the user still gets metadata + an empty report
+            print(f'[WARN] Chat replay not available or failed: {e}')
+            df_chat = pd.DataFrame(columns=CHAT_COLUMNS)
+    print(f'       {len(df_chat)} chat messages')
+
+    chat_csv = os.path.join(args.out, 'chat.csv')
+    df_chat.to_csv(chat_csv, index=False)
+
+    print('[3/6] Computing aggregates...')
+    ts_df = minute_bins(df_chat)
+    ts_csv = os.path.join(args.out, 'timeseries.csv')
+    ts_df.to_csv(ts_csv, index=False)
+    auth_df = authors_stats(df_chat)
+
+    print('[4/6] Optional API enrichment...')
+    enriched_df, used_units, planned_calls, used_api = enrich_authors_with_api(
+        auth_df, args.api_key or None, args.batch_size, args.max_units, args.yes, args.dry_run)
+    authors_csv = os.path.join(args.out, 'authors.csv')
+    enriched_df.to_csv(authors_csv, index=False)
+
+    print('[5/6] Rendering report...')
+    report_path = render_report(meta, df_chat, ts_df, enriched_df, top_repeated_phrases(df_chat), args.out)
+
+    print('[6/6] Done.')
+    print('Outputs:')
+    for p in (report_path, chat_csv, authors_csv, ts_csv):
+        print('  ', p)
+    if used_api:
+        print(f'[API] Calls used: {used_units} (planned: {planned_calls}). Daily reset: midnight PT.')
+    else:
+        print('[API] No API calls performed (no key, user skipped, or dry-run).')
+    return 0
+
+
+def cmd_gui(args: argparse.Namespace) -> int:
+    app = Path(__file__).parent / 'gui' / 'app.py'
+    return subprocess.call([sys.executable, '-m', 'streamlit', 'run', str(app), *args.streamlit_args])
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog='ytlsbat', description='YouTube Livestream Bot Audit Tool')
+    ap.add_argument('--version', action='version', version=f'ytlsbat {__version__}')
+    sub = ap.add_subparsers(dest='command')
+
+    a = sub.add_parser('audit', help='audit a finished stream from its chat replay')
+    a.add_argument('url', nargs='?', help='YouTube video URL or ID')
+    a.add_argument('--chat-file', help='analyse a local yt-dlp live_chat.json instead of downloading')
+    a.add_argument('--out', default='out', help='output directory (default: out)')
+    a.add_argument('--refresh', action='store_true', help='re-download even if the chat is cached')
+    _add_api_args(a)
+    a.set_defaults(func=cmd_audit)
+
+    g = sub.add_parser('gui', help='open the Streamlit GUI')
+    g.add_argument('streamlit_args', nargs=argparse.REMAINDER, help='extra arguments passed to streamlit run')
+    g.set_defaults(func=cmd_gui)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Backwards compatible: `YTLSBAT.py --url ... --out ...` == `ytlsbat audit ...`
+    if argv and argv[0].startswith('--') and argv[0] not in ('--version', '-h', '--help'):
+        if '--url' in argv:
+            i = argv.index('--url')
+            url = argv[i + 1]
+            argv = argv[:i] + argv[i + 2:]
+            argv = ['audit', url, *argv]
+        else:
+            argv = ['audit', *argv]
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if not getattr(args, 'func', None):
+        ap.print_help()
+        return 1
+    return args.func(args)
