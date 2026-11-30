@@ -144,17 +144,17 @@ def authors_stats(df: pd.DataFrame) -> pd.DataFrame:
     return out[AUTHOR_COLUMNS]
 
 
-def stream_summary(df_chat: pd.DataFrame, auth: pd.DataFrame, bot_threshold: float = 3.0) -> dict:
+def stream_summary(df_chat: pd.DataFrame, auth: pd.DataFrame, bot_threshold: float | None = None) -> dict:
     """Stream-level chat facts. Channel staff (owner, moderators, known chat bots) are counted separately
     and excluded from the bot-like share, because they are automated or privileged by design."""
-    from .score import bot_scores
+    from .score import SCORE_THRESHOLD, explain_scores
     if df_chat.empty or auth.empty:
         return {'messages': 0, 'authors': 0}
-    a = auth.copy()
-    a['bot_score'] = bot_scores(a)
+    bot_threshold = SCORE_THRESHOLD if bot_threshold is None else bot_threshold
+    a = auth if 'suspicion' in auth.columns else explain_scores(auth)
     staff = a['author_class'].isin(STAFF_CLASSES) if 'author_class' in a.columns else pd.Series(False, index=a.index)
     viewers = a[~staff]
-    flagged = viewers[viewers['bot_score'] >= bot_threshold]
+    flagged = viewers[viewers['suspicion'] >= bot_threshold]
     total = int(a['messages'].sum())
     viewer_msgs = int(viewers['messages'].sum())
     return {

@@ -61,6 +61,8 @@ def cmd_audit(args: argparse.Namespace) -> int:
     print('[4/6] Optional API enrichment...')
     enriched_df, used_units, planned_calls, used_api = enrich_authors_with_api(
         auth_df, args.api_key or None, args.batch_size, args.max_units, args.yes, args.dry_run)
+    from .score import explain_scores
+    enriched_df = explain_scores(enriched_df) if not enriched_df.empty else enriched_df
     authors_csv = os.path.join(args.out, 'authors.csv')
     enriched_df.to_csv(authors_csv, index=False)
 
@@ -71,6 +73,11 @@ def cmd_audit(args: argparse.Namespace) -> int:
         from .store import save_audit
         save_audit(meta, enriched_df, stream_summary(df_chat, enriched_df))
 
+    if getattr(args, 'pdf', False):
+        from .report import html_to_pdf
+        pdf = html_to_pdf(report_path)
+        if pdf:
+            print(f'       PDF: {pdf}')
     print('[6/6] Done.')
     print('Outputs:')
     for p in (report_path, chat_csv, authors_csv, ts_csv):
@@ -97,12 +104,17 @@ def cmd_check(args: argparse.Namespace) -> int:
     check.minutes.to_csv(os.path.join(args.out, 'live_minutes.csv'), index=False)
     check.chat.to_csv(os.path.join(args.out, 'chat.csv'), index=False)
     if not check.authors.empty:
+        from .score import explain_scores
+        check.authors = explain_scores(check.authors)
         check.authors.to_csv(os.path.join(args.out, 'authors.csv'), index=False)
     from .baseline import bucket, category_of, compare
     check.metrics['category'] = category_of(check.meta)
     check.metrics['bucket'] = bucket(check.metrics.get('avg_viewers'))
     check.verdict = compare(check.metrics, check.metrics['category'])
     report = render_live_report(check, args.out)
+    if args.pdf:
+        from .report import html_to_pdf
+        html_to_pdf(report)
     cid = save_live_check(check) if not args.no_store else None
 
     m = check.metrics
@@ -129,6 +141,9 @@ def cmd_channel(args: argparse.Namespace) -> int:
     trend = audit_channel(args.channel, last=args.last)
     trend.to_csv(os.path.join(args.out, 'channel_trend.csv'), index=False)
     path = render_channel_report(args.channel, trend, args.out)
+    if args.pdf:
+        from .report import html_to_pdf
+        html_to_pdf(path)
     print(f'Report: {path}')
     return 0
 
@@ -206,6 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument('--out', default='out', help='output directory (default: out)')
     a.add_argument('--refresh', action='store_true', help='re-download even if the chat is cached')
     a.add_argument('--no-store', action='store_true', help='do not save the result in the local database')
+    a.add_argument('--pdf', action='store_true', help='also write a PDF of the report (needs Playwright)')
     _add_api_args(a)
     a.set_defaults(func=cmd_audit)
 
@@ -215,6 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument('--interval', type=float, default=60, help='seconds between viewer samples (default 60)')
     c.add_argument('--out', default='out', help='output directory (default: out)')
     c.add_argument('--no-store', action='store_true', help='do not save the result in the local database')
+    c.add_argument('--pdf', action='store_true', help='also write a PDF of the report (needs Playwright)')
     c.set_defaults(func=cmd_check)
 
     b = sub.add_parser('baseline', help='collect / show / export the comparison baseline')
@@ -230,6 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument('channel', help='@handle, channel URL or channel ID')
     ch.add_argument('--last', type=int, default=10, help='number of past streams (default 10)')
     ch.add_argument('--out', default='out', help='output directory (default: out)')
+    ch.add_argument('--pdf', action='store_true', help='also write a PDF of the report (needs Playwright)')
     ch.set_defaults(func=cmd_channel)
 
     cp = sub.add_parser('compare', help='compare finished streams side by side')

@@ -8,7 +8,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from .score import bot_scores
+from .score import SCORE_THRESHOLD, explain_scores
 from .signals import STAFF_CLASSES, creation_clusters, gini_coefficient, stream_summary, top_repeated_phrases
 
 
@@ -112,9 +112,9 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
     # Bot score
     if not auth_df.empty and 'messages' in auth_df.columns:
         adf = auth_df.copy()
-        adf['bot_score'] = bot_scores(adf)
+        adf = adf if 'suspicion' in adf.columns else explain_scores(adf)
         is_staff = adf['author_class'].isin(STAFF_CLASSES) if 'author_class' in adf.columns else pd.Series(False, index=adf.index)
-        topbots = adf[~is_staff].sort_values('bot_score', ascending=False)
+        topbots = adf[~is_staff & (adf['suspicion'] > 0)].sort_values(['suspicion', 'messages'], ascending=False)
         staff = adf[is_staff].sort_values('messages', ascending=False)
     else:
         topbots = pd.DataFrame()
@@ -202,12 +202,12 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
         html.append('</div>')
 
     html.append('<h2>Likely bot accounts (heuristic)</h2>')
-    cols = ['author','author_channel_id','messages','avg_gap_s','gap_cv','repetition_ratio','near_dup_ratio','avg_len',
-            'msg_entropy','default_avatar','autogen_handle','account_created','subs','video_count','bot_score']
+    cols = ['author', 'messages', 'suspicion', 'reasons', 'account_created', 'subs']
     html.append(table_html(topbots, cols, max_rows=100))
-    html.append('<p class="note">gap_cv: how regular the timing is (close to 0 = clockwork). near_dup_ratio: share of messages '
-                'that repeat after ignoring case, punctuation and stretched letters. Owner, moderators and known chat bots '
-                '(StreamElements, Nightbot, ...) are listed separately below.</p>')
+    html.append(f'<p class="note">Suspicion 0-100; accounts at {SCORE_THRESHOLD} or more count as bot-like. Reasons list exactly '
+                'what added (or, marked −, removed) points: repeats, very short messages, fast or clockwork timing, tiny '
+                'vocabulary, default avatar, auto-generated name, account age, membership. All per-account numbers are '
+                'in authors.csv. Owner, moderators and known chat bots are listed separately below.</p>')
 
     if not staff.empty:
         html.append('<h2>Channel staff and chat bots</h2>')
@@ -266,8 +266,9 @@ def render_live_report(check, outdir: str) -> str:
     top = ''
     if check.authors is not None and not check.authors.empty:
         a = check.authors.sort_values('messages', ascending=False).head(15)
+        a = a if 'suspicion' in a.columns else explain_scores(a)
         top = ''.join(f"<tr><td>{esc(r.author)}</td><td>{esc(r.author_class)}</td><td>{int(r.messages)}</td>"
-                      f"<td>{r.repetition_ratio:.2f}</td></tr>" for r in a.itertuples())
+                      f"<td>{int(r.suspicion)}</td><td>{esc(r.reasons)}</td></tr>" for r in a.itertuples())
     cpk = m.get('chatters_per_1000_viewers')
     live_coord = ''
     if check.chat is not None and not check.chat.empty and check.authors is not None and not check.authors.empty:
@@ -309,7 +310,7 @@ Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer sample
 {'<table><tr><th>Minute</th><th>Viewers</th><th>Messages that minute</th><th>Chat follows?</th></tr>' + rows + '</table>' if rows else '<p>No viewer jumps of 25 % or more during the check.</p>'}
 {live_coord}
 <h2>Most active chatters</h2>
-{'<table><tr><th>Author</th><th>Role</th><th>Messages</th><th>Repeat share</th></tr>' + top + '</table>' if top else '<p><i>No chat during the check.</i></p>'}
+{'<table><tr><th>Author</th><th>Role</th><th>Messages</th><th>Suspicion</th><th>Why</th></tr>' + top + '</table>' if top else '<p><i>No chat during the check.</i></p>'}
 <p class="note">Chatters per 1,000 viewers = unique chatting viewers (channel staff and known chat bots excluded) during the
 check, divided by the average concurrent viewer count, times 1,000. Compare it with streams of a similar size: a very low
 value means many viewers who never interact. It is evidence to look closer, not proof on its own.</p>
@@ -318,3 +319,24 @@ value means many viewers who never interact. It is evidence to look closer, not 
     with open(path, 'w', encoding='utf-8') as fh:
         fh.write(html)
     return path
+
+
+def html_to_pdf(html_path: str) -> str | None:
+    """Print an HTML report to PDF with Playwright (optional: pip install 'ytlsbat[pdf]' && playwright install chromium)."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print('[pdf] Playwright is not installed: pip install "ytlsbat[pdf]" && playwright install chromium '
+              '(or open the HTML report and print it to PDF).')
+        return None
+    from pathlib import Path
+    src = Path(html_path).resolve()
+    out = src.with_suffix('.pdf')
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.goto(src.as_uri())
+        page.pdf(path=str(out), format='A4', print_background=True,
+                 margin={'top': '14mm', 'bottom': '14mm', 'left': '12mm', 'right': '12mm'})
+        browser.close()
+    return str(out)
