@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import os
+import time
 
 import numpy as np
 import pandas as pd
@@ -165,3 +166,74 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
     with open(out_html, 'w', encoding='utf-8') as f:
         f.write('\n'.join(html))
     return out_html
+
+
+def render_live_report(check, outdir: str) -> str:
+    """HTML report for a live check: viewers vs chat over the check window."""
+    import html as _html
+    import matplotlib.pyplot as plt
+    plt.switch_backend('Agg')
+    m, meta, mins = check.metrics, check.meta, check.minutes
+    esc = lambda s: _html.escape('' if s is None else str(s))  # noqa: E731
+
+    img = ''
+    if not mins.empty:
+        from matplotlib.ticker import MaxNLocator
+        fig, ax1 = plt.subplots(figsize=(10, 3.4))
+        ax2 = ax1.twinx()
+        ax1.set_zorder(ax2.get_zorder() + 1); ax1.patch.set_visible(False)
+        ax2.bar(mins['minute'], mins['chatters'], color='#d9aa55', alpha=.55, width=.7)
+        ax1.plot(mins['minute'], mins['viewers'], color='#1f77b4', lw=2.5, marker='o')
+        vmax = float(np.nanmax(mins['viewers'])) if mins['viewers'].notna().any() else 1.0
+        ax1.set_ylim(0, vmax * 1.25)
+        ax2.set_ylim(0, max(float(mins['chatters'].max()), 1.0) * 1.25)
+        ax1.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax1.set_xlabel('Minute of the check')
+        ax1.set_ylabel('Concurrent viewers (line)', color='#1f77b4')
+        ax2.set_ylabel('Chatters per minute (bars)', color='#a87a35')
+        ax1.set_title('Viewers vs chatters')
+        img = to_png_b64(fig)
+
+    def kpi(label, value):
+        return f'<div class="k"><b>{esc(label)}:</b> {esc(value)}</div>'
+
+    started = time.strftime('%Y-%m-%d %H:%M', time.localtime(meta.get('check_started', 0)))
+    rows = ''.join(
+        f"<tr><td>{j['minute']}</td><td>{j['viewers_before']:,} → {j['viewers_after']:,}</td>"
+        f"<td>{j['messages_before']} → {j['messages_after']}</td><td>{'yes' if j['chat_follows'] else '<b>no</b>'}</td></tr>"
+        for j in m.get('viewer_jumps', []))
+    top = ''
+    if check.authors is not None and not check.authors.empty:
+        a = check.authors.sort_values('messages', ascending=False).head(15)
+        top = ''.join(f"<tr><td>{esc(r.author)}</td><td>{esc(r.author_class)}</td><td>{int(r.messages)}</td>"
+                      f"<td>{r.repetition_ratio:.2f}</td></tr>" for r in a.itertuples())
+    cpk = m.get('chatters_per_1000_viewers')
+    html = f"""<!doctype html><html><head><meta charset="utf-8"><title>YTLSBAT live check</title>
+<style>body{{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:24px;max-width:1100px}}
+.kpi{{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0 18px}}.k{{padding:10px 14px;border:1px solid #eee;border-radius:10px;background:#fafafa}}
+.big{{font-size:28px;font-weight:800}} img{{max-width:100%;border:1px solid #eee;border-radius:8px}}
+table{{border-collapse:collapse;width:100%;margin:10px 0 24px}}th,td{{border:1px solid #ddd;padding:6px 8px;font-size:14px}}th{{background:#f4f4f4;text-align:left}}
+.note{{color:#666;font-size:13px}}</style></head><body>
+<h1>Live check</h1>
+<p><b>{esc(meta.get('title'))}</b><br>{esc(meta.get('uploader'))} · {esc(meta.get('webpage_url'))}<br>
+Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer samples.</p>
+<div class="kpi">
+<div class="k"><div class="big">{cpk if cpk is not None else '–'}</div>chatters per 1,000 viewers</div>
+<div class="k"><div class="big">{m.get('avg_viewers') or 0:,}</div>average viewers ({m.get('min_viewers') or 0:,}–{m.get('max_viewers') or 0:,})</div>
+<div class="k"><div class="big">{m.get('viewer_chatters', 0):,}</div>viewers who chatted</div>
+<div class="k"><div class="big">{m.get('messages_per_min', 0)}</div>messages per minute</div>
+<div class="k"><div class="big">{m.get('bot_like_share_of_viewer_msgs', 0) * 100:.0f} %</div>of viewer chat from bot-like accounts</div>
+</div>
+{f'<img src="{img}">' if img else ''}
+<h2>Viewer jumps</h2>
+{'<table><tr><th>Minute</th><th>Viewers</th><th>Messages that minute</th><th>Chat follows?</th></tr>' + rows + '</table>' if rows else '<p>No viewer jumps of 25 % or more during the check.</p>'}
+<h2>Most active chatters</h2>
+{'<table><tr><th>Author</th><th>Role</th><th>Messages</th><th>Repeat share</th></tr>' + top + '</table>' if top else '<p><i>No chat during the check.</i></p>'}
+<p class="note">Chatters per 1,000 viewers = unique chatting viewers (channel staff and known chat bots excluded) during the
+check, divided by the average concurrent viewer count, times 1,000. Compare it with streams of a similar size: a very low
+value means many viewers who never interact. It is evidence to look closer, not proof on its own.</p>
+</body></html>"""
+    path = os.path.join(outdir, 'live_report.html')
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write(html)
+    return path
