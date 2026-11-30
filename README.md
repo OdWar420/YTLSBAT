@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/banner.png" alt="YTLSBAT, YouTube Livestream Bot Audit: was that livestream chat people, or scripts? Read the replay and find out." width="100%">
+  <img src="media/ytlsbat-banner.png" alt="YTLSBAT, YouTube Livestream Bot Audit: was that livestream chat people, or scripts? Read the replay and find out." width="100%">
 </p>
 
 <p align="center">
