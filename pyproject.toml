@@ -34,5 +34,8 @@ Homepage = "https://github.com/OdWar420/YTLSBAT"
 [tool.setuptools.packages.find]
 include = ["ytlsbat*"]
 
+[tool.setuptools.package-data]
+ytlsbat = ["data/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
