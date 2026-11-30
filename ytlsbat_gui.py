@@ -192,7 +192,8 @@ def build_plotly_timechart(act: pd.DataFrame, unit: str, title: str) -> go.Figur
             customdata=hover
         )
 
-    fig.update_layout(xaxis_title=x_title, yaxis_title="Messages")
+    fig.update_layout(xaxis_title=x_title, yaxis_title="Messages",
+                      legend=dict(orientation='h', yanchor='top', y=-0.22, xanchor='left', x=0))
     return fig
 
     # Human tick labels for all non‑Seconds modes (Minutes/Hours/H:MM/H:MM:SS)
@@ -397,12 +398,11 @@ with st.container():
     df_v['ad_flag'] = df_v['message_n'].apply(lambda m: bool(promo_rx.search(m)))
 
     if not act.empty:
-        bins = np.linspace(float(df_v['t_norm'].min()), float(df_v['t_norm'].max()), len(act) + 1)
-        if bins.size >= 2 and np.isfinite(bins).all():
-            cut = pd.cut(df_v['t_norm'], bins=bins, include_lowest=True)
-            ad_counts = df_v.groupby(cut)['ad_flag'].sum().reset_index(drop=True)
-            rate = (ad_counts / act['count'].replace(0, np.nan)) * 100.0
-            rate = rate.fillna(0)
+        # Use exactly the same interval edges as the main chart, so the share can never exceed 100 %
+        edges = np.append(act['sec'].values - actual_interval / 2.0, act['sec'].values[-1] + actual_interval / 2.0)
+        if edges.size >= 2 and np.isfinite(edges).all():
+            ad_counts, _ = np.histogram(df_v.loc[df_v['ad_flag'], 't_norm'].values, bins=edges)
+            rate = pd.Series(ad_counts / act['count'].replace(0, np.nan).values * 100.0).fillna(0)
 
             # X for overlay
             if unit == "Seconds":
@@ -418,7 +418,7 @@ with st.container():
                 x=x_vals, y=rate, name='Ad / self‑promo %', mode='lines', yaxis='y2', line=dict(color="#ff7f0e", width=2),
                 hovertemplate="share=%{y:.1f}%<extra></extra>"
             ))
-            fig.update_layout(yaxis2=dict(title='Ad / self‑promo %', overlaying='y', side='right', rangemode='tozero'))
+            fig.update_layout(yaxis2=dict(title='Ad / self‑promo %', overlaying='y', side='right', range=[0, 100], ticksuffix='%', showgrid=False))
 
     st.plotly_chart(fig, width="stretch")
 
@@ -540,7 +540,7 @@ if show_auth_panel and up_auth is not None:
                 fig2.add_trace(go.Scatter(x=x_o, y=act_o['count'], name='Most likely organic authors', mode='lines', line=dict(color="#1f77b4")))
             if not act_s.empty:
                 fig2.add_trace(go.Scatter(x=x_s, y=act_s['count'], name='Most likely automated/bot farms', mode='lines', line=dict(color="#d62728")))
-            fig2.update_layout(title="Organic vs automated (messages per interval)", xaxis_title=unit, yaxis_title='Messages per interval', legend=dict(orientation='h'))
+            fig2.update_layout(title="Organic vs automated (messages per interval)", xaxis_title=unit, yaxis_title='Messages per interval', legend=dict(orientation='h', yanchor='top', y=-0.22, xanchor='left', x=0))
             st.plotly_chart(fig2, width="stretch")
     except Exception as e:
         st.warning(f"Could not build overlay: {e}")
