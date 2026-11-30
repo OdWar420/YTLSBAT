@@ -1,11 +1,10 @@
-yt-dlp
-chat-downloader
-pandas
-numpy
+yt-dlp>=2026.11.23
+pandas>=2.2
+numpy>=1.26
 requests
 tqdm
 matplotlib
 plotly
-streamlit
+streamlit>=1.50
 wordcloud
 pillow
