@@ -340,7 +340,8 @@ if live is not None:
                                      mode='lines+markers', line=dict(color='#1f77b4', width=3)))
             fig.update_layout(title="Viewers vs chatters", xaxis_title="Minute of the check",
                               yaxis=dict(title='Viewers', rangemode='tozero'),
-                              yaxis2=dict(title='Chatters', overlaying='y', side='right', rangemode='tozero', showgrid=False),
+                              yaxis2=dict(title='Chatters', overlaying='y', side='right', rangemode='tozero', showgrid=False,
+                                          tickformat=',d', dtick=max(1, int(np.ceil(float(mins['chatters'].max() or 1) / 5)))),
                               legend=legend_below())
             st.plotly_chart(fig, width="stretch")
         if m.get('viewer_jumps'):
