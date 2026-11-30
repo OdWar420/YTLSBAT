@@ -19,7 +19,7 @@
   .emblem{position:absolute;right:70px;top:62px;width:330px;height:330px}
   /* numbers */
   #numbers{width:1280px;height:206px;padding:24px;display:flex;gap:18px}
-  .n{flex:1;position:relative;border:1.5px solid var(--line);border-radius:16px;padding:22px 20px 0 26px;background:rgba(255,255,255,.015)}
+  .n{flex:1 1 0;min-width:0;position:relative;border:1.5px solid var(--line);border-radius:16px;padding:22px 20px 0 26px;background:rgba(255,255,255,.015)}
   .n::before{content:"";position:absolute;left:-1px;top:0;bottom:0;width:4px;border-radius:4px;background:var(--c)}
   .n b{display:block;font-weight:900;font-size:50px;line-height:1;color:var(--c)}
   .n span{display:block;font-weight:700;font-size:18px;white-space:nowrap;margin-top:12px}
@@ -80,11 +80,11 @@
 
 <!-- ============ NUMBERS (real test run, see README) ============ -->
 <div id="numbers" class="card">
-  <div class="n" style="--c:var(--gold)"><b>3,602</b><span>chat messages read</span><i>7-hour replay, 446 authors</i></div>
-  <div class="n" style="--c:var(--gold)"><b>11 s</b><span>fetch + analyse</span><i>no browser, no login</i></div>
-  <div class="n" style="--c:var(--cream)"><b>12 %</b><span>ad / self-promo</span><i>member, join, sub, code ...</i></div>
-  <div class="n" style="--c:var(--coral)"><b>36 %</b><span>from 30 bot-like accounts</span><i>incl. the channel's own chat bot</i></div>
-  <div class="n" style="--c:var(--cyan)"><b>0</b><span>API units needed</span><i>key only for subscriber stats</i></div>
+  <div class="n" style="--c:var(--gold)"><b>70</b><span>live streams measured</span><i>baseline, 2026-11-30</i></div>
+  <div class="n" style="--c:var(--gold)"><b>89 %</b><span>10× inflation flagged</span><i>71 % at 5×</i></div>
+  <div class="n" style="--c:var(--coral)"><b>100 %</b><span>scripted accounts caught</span><i>50 put into a real chat</i></div>
+  <div class="n" style="--c:var(--cream)"><b>3.6 %</b><span>real viewers flagged</span><i>same 7-hour replay</i></div>
+  <div class="n" style="--c:var(--cyan)"><b>0</b><span>API keys needed</span><i>key adds account ages</i></div>
 </div>
 
 <div style="height:30px"></div>

@@ -249,6 +249,7 @@ def render_live_report(check, outdir: str) -> str:
         ax1.set_ylim(0, vmax * 1.25)
         ax2.set_ylim(0, max(float(mins['chatters'].max()), 1.0) * 1.25)
         ax1.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax2.yaxis.set_major_locator(MaxNLocator(integer=True))
         ax1.set_xlabel('Minute of the check')
         ax1.set_ylabel('Concurrent viewers (line)', color='#1f77b4')
         ax2.set_ylabel('Chatters per minute (bars)', color='#a87a35')

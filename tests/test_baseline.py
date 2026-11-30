@@ -50,11 +50,12 @@ def test_compare_levels():
                    'unmatched_jumps': 2}, 'Gaming', base)
     assert low['level'] == 'far_below'
     assert 'Gaming streams with about 3,000 viewers typically have' in low['sentences'][0]
+    assert 'far below what is typical' in low['sentences'][0]
     assert any('bot-like' in s for s in low['sentences'])
     assert any('jumped 2 time' in s for s in low['sentences'])
     assert 'not proof' in low['sentences'][-1]
-    normal = compare({'avg_viewers': 3000, 'chatters_per_1000_viewers': 20}, 'Gaming', base)
-    assert normal['level'] == 'normal'
+    normal = compare({'avg_viewers': 3000, 'chatters_per_1000_viewers': 30}, 'Gaming', base)
+    assert normal['level'] == 'normal' and 'at or above what is typical' in normal['sentences'][0]
     # Music 5k-20k: quiet is normal there
     music = compare({'avg_viewers': 8000, 'chatters_per_1000_viewers': 1.4}, 'Music', base)
     assert music['level'] == 'normal'

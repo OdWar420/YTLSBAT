@@ -256,13 +256,19 @@ def compare(metrics: dict, category: str, base: dict | None = None, min_n: int =
         exp = expected_ratio(mdl, metrics['avg_viewers'])
         n_model = mdl['residuals']['n']
         level = 'unknown' if p is None else ('far_below' if p <= 0.05 else 'below' if p <= 0.20 else 'normal')
+        who = f'{model_key} streams' if model_key != '*' else 'streams'
         if p is not None:
-            rel = {'far_below': 'far below', 'below': 'below', 'normal': 'within the normal range of'}[level]
-            who = f'{model_key} streams' if model_key != '*' else 'streams'
+            if p < 0.5:
+                rel = {'far_below': 'far below what is typical', 'below': 'below what is typical',
+                       'normal': 'a little below typical, but within the normal range'}[level]
+                where = f'only about {p * 100:.0f} % of measured streams sit further below their typical value'
+            else:
+                rel = 'at or above what is typical'
+                where = f'more chat than about {p * 100:.0f} % of measured streams, relative to their size'
             sentences.append(
-                f"{val} chatters per minute per 1,000 viewers is {rel} comparable streams: {who} with about "
-                f"{metrics['avg_viewers']:,.0f} viewers typically have {exp:.1f}, and about {p * 100:.0f} % of measured "
-                f"streams sit further below their typical value (baseline: {n_model} streams).")
+                f"{val} chatters per minute per 1,000 viewers. {who.capitalize()} with about "
+                f"{metrics['avg_viewers']:,.0f} viewers typically have {exp:.1f}, so this is {rel}: {where} "
+                f"(baseline: {n_model} streams).")
         label = f'{who} (curve)' if p is not None else label
     else:
         p = _percentile(val, cq)
