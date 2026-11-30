@@ -116,6 +116,8 @@ def parse_live_chat_lines(lines: Iterable[str]) -> pd.DataFrame:
             obj = json.loads(line)
         except json.JSONDecodeError:  # e.g. a half-written last line of a live .part file
             continue
+        if not isinstance(obj, dict):  # fragment files can hold bare strings/numbers
+            continue
         live = live or bool(obj.get('isLive'))
         replay = obj.get('replayChatItemAction', {})
         offset_ms = replay.get('videoOffsetTimeMsec', obj.get('videoOffsetTimeMsec'))

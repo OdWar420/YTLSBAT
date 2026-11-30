@@ -48,7 +48,7 @@ def test_runs_with_emoji():
 def test_garbage_lines_are_skipped(tmp_path, replay_file):
     p = tmp_path / 'chat.json'
     good = open(replay_file, encoding='utf-8').readline()
-    p.write_text('not json\n\n' + good + '{"other": 1}\n', encoding='utf-8')
+    p.write_text('not json\n\n"a bare string"\n42\n' + good + '{"other": 1}\n', encoding='utf-8')
     df = parse_live_chat_json(str(p))
     assert isinstance(df, pd.DataFrame)
 

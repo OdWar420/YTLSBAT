@@ -5,6 +5,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -77,6 +78,52 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    from .live import run_check
+    from .report import render_live_report
+    from .store import save_live_check
+
+    os.makedirs(args.out, exist_ok=True)
+    try:
+        check = run_check(args.url, minutes=args.minutes, interval=args.interval, workdir=args.out)
+    except RuntimeError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
+    check.samples.to_csv(os.path.join(args.out, 'viewer_samples.csv'), index=False)
+    check.minutes.to_csv(os.path.join(args.out, 'live_minutes.csv'), index=False)
+    check.chat.to_csv(os.path.join(args.out, 'chat.csv'), index=False)
+    if not check.authors.empty:
+        check.authors.to_csv(os.path.join(args.out, 'authors.csv'), index=False)
+    report = render_live_report(check, args.out)
+    cid = save_live_check(check) if not args.no_store else None
+
+    m = check.metrics
+    print()
+    print(f"  Average viewers ........... {m['avg_viewers'] or 0:,}  ({m['min_viewers'] or 0:,}-{m['max_viewers'] or 0:,})")
+    print(f"  Viewers who chatted ....... {m['viewer_chatters']:,}")
+    print(f"  Chatters per 1,000 viewers  {m['chatters_per_1000_viewers']}")
+    print(f"  Messages per minute ....... {m['messages_per_min']}")
+    print(f"  Bot-like share of chat .... {m['bot_like_share_of_viewer_msgs'] * 100:.0f} %")
+    print(f"  Viewer jumps chat ignored . {m['unmatched_jumps']}")
+    print()
+    print(f'  Report: {report}' + (f'   (saved as check #{cid})' if cid else ''))
+    return 0
+
+
+def cmd_db(args: argparse.Namespace) -> int:
+    from .store import db_path, list_checks
+    rows = list_checks(limit=args.limit)
+    if not rows:
+        print(f'No checks stored yet ({db_path()}).')
+        return 0
+    for r in rows:
+        m = r['metrics']
+        when = time.strftime('%Y-%m-%d %H:%M', time.localtime(r['started'] or 0))
+        print(f"#{r['id']:<4} {when}  {r['kind']:<5} {r['video_id']}  viewers {m.get('avg_viewers') or '-':>7}  "
+              f"chatters/1k {m.get('chatters_per_1000_viewers') or '-':>6}  {str(r['title'] or '')[:50]}")
+    return 0
+
+
 def cmd_gui(args: argparse.Namespace) -> int:
     app = Path(__file__).parent / 'gui' / 'app.py'
     return subprocess.call([sys.executable, '-m', 'streamlit', 'run', str(app), *args.streamlit_args])
@@ -94,6 +141,18 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument('--refresh', action='store_true', help='re-download even if the chat is cached')
     _add_api_args(a)
     a.set_defaults(func=cmd_audit)
+
+    c = sub.add_parser('check', help='check a LIVE stream: viewer count vs chat, side by side')
+    c.add_argument('url', help='URL of a stream that is live right now (watch URL or channel /live URL)')
+    c.add_argument('--minutes', type=float, default=15, help='length of the check (default 15)')
+    c.add_argument('--interval', type=float, default=60, help='seconds between viewer samples (default 60)')
+    c.add_argument('--out', default='out', help='output directory (default: out)')
+    c.add_argument('--no-store', action='store_true', help='do not save the result in the local database')
+    c.set_defaults(func=cmd_check)
+
+    d = sub.add_parser('db', help='list stored checks')
+    d.add_argument('--limit', type=int, default=20)
+    d.set_defaults(func=cmd_db)
 
     g = sub.add_parser('gui', help='open the Streamlit GUI')
     g.add_argument('streamlit_args', nargs=argparse.REMAINDER, help='extra arguments passed to streamlit run')
