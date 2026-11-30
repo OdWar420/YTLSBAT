@@ -10,12 +10,13 @@ f_kick = ImageFont.truetype(LATO.format('Bold'), 15)
 f_title = ImageFont.truetype(LATO.format('Black'), 30)
 f_sub = ImageFont.truetype(LATO.format('Regular'), 18)
 
+import sys as _sys
 PANELS = [
-    ('shots/activity.png', '01', 'MESSAGES OVER TIME', 'Chat volume (blue) and ad / self-promo share (orange), 5-minute intervals'),
-    ('shots/overlay.png', '02', 'ORGANIC VS AUTOMATED', 'Accounts with suspicion score 3+ in red, everyone else in blue'),
-    ('shots/authors.png', '03', 'AUTHOR ANALYTICS', 'Short, fast, repeated, low-variety messages rank an account higher'),
-    ('shots/top.png', '04', 'TOP MESSAGES', 'Most repeated lines; click one to see who said it'),
-    ('shots/wordcloud.png', '05', 'WORD CLOUD', 'The whole replay in one picture'),
+    ('shots2/live-check.png', '01', 'LIVE CHECK', 'Viewer count every minute next to the live chat, compared with other live streams'),
+    ('shots2/table-accounts.png', '02', 'ACCOUNTS, WITH REASONS', 'Suspicion 0-100 per account and exactly why'),
+    ('shots2/chart-organic.png', '03', 'ORGANIC VS AUTOMATED', 'Bot-like accounts in red, channel staff and chat bots dotted'),
+    ('shots2/acting.png', '04', 'ACTING TOGETHER', 'The same line from many accounts within seconds'),
+    ('shots2/chart-activity.png', '05', 'MESSAGES OVER TIME', 'Chat volume and ad / self-promo share over a 7-hour replay'),
 ]
 
 
@@ -34,7 +35,7 @@ def frame(path, num, title, sub):
     im = backdrop()
     d = ImageDraw.Draw(im)
     d.rounded_rectangle((0, 0, W - 1, H - 1), 22, outline=(43, 36, 28), width=2)
-    d.text((48, 34), f'YTLSBAT  ·  GUI  ·  {num} / 05', font=f_kick, fill=GOLD, spacing=4)
+    d.text((48, 34), f'YTLSBAT  ·  {num} / 05', font=f_kick, fill=GOLD, spacing=4)
     d.text((48, 58), title, font=f_title, fill=CREAM)
     d.line((48, 100, 330, 100), fill=GOLD, width=2)
     d.text((48, 110), sub, font=f_sub, fill=MUTED)

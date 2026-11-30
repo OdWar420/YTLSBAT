@@ -17,7 +17,7 @@ import numpy as np
 
 BUCKETS = [(0, 1_000, '<1k'), (1_000, 5_000, '1k-5k'), (5_000, 20_000, '5k-20k'), (20_000, float('inf'), '20k+')]
 METRICS = ('chatters_per_1000_viewers', 'messages_per_min_per_1000_viewers', 'bot_like_share_of_viewer_msgs')
-QUANTILES = (0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95)
+QUANTILES = tuple(round(i * 0.05, 2) for i in range(21))  # q00, q05, ..., q100
 SEARCH_URL = 'https://www.youtube.com/results?search_query={q}&sp=EgJAAQ%3D%3D'  # YouTube's "Live" filter
 DEFAULT_QUERIES = ('gaming', 'live gameplay', 'esports', 'just chatting', 'music live', 'podcast live',
                    'sports live', 'news live', 'irl stream', 'minecraft', 'fortnite', 'gta', 'valorant')
@@ -117,7 +117,7 @@ def _summarise(values: list[float]) -> dict:
     v = np.array([x for x in values if x is not None and x == x], dtype=float)
     if v.size == 0:
         return {'n': 0}
-    return {'n': int(v.size), **{f'q{int(q * 100):02d}': round(float(np.quantile(v, q)), 3) for q in QUANTILES}}
+    return {'n': int(v.size), **{f'q{int(round(q * 100)):02d}': round(float(np.quantile(v, q)), 3) for q in QUANTILES}}
 
 
 def aggregate(metric_rows: list[dict]) -> dict:
@@ -134,8 +134,41 @@ def aggregate(metric_rows: list[dict]) -> dict:
         'created': time.strftime('%Y-%m-%d'),
         'buckets': [b[2] for b in BUCKETS],
         'groups': {k: {met: _summarise([r.get(met) for r in rows]) for met in METRICS} for k, rows in sorted(groups.items())},
+        'models': fit_models(metric_rows),
         'n_checks': len(metric_rows),
     }
+
+
+MODEL_EPS = 0.1      # added before taking logs, so streams with 0 chatters stay on the scale
+MODEL_MIN_N = 8
+
+
+def fit_models(rows: list[dict]) -> dict:
+    """Per category (and '*' for all): log10(chatters ratio + eps) ~ a + b * log10(viewers).
+
+    Comparing against this curve instead of coarse size buckets means an inflated viewer count
+    cannot hide by moving the stream into a bigger bucket. Only aggregates are stored: the line and
+    the quantiles of how far real streams sit from it."""
+    out = {}
+    cats = sorted({r.get('category') or 'Other' for r in rows}) + ['*']
+    for cat in cats:
+        sub = [r for r in rows if (cat == '*' or (r.get('category') or 'Other') == cat)
+               and r.get('avg_viewers') and r.get('chatters_per_1000_viewers') is not None]
+        if len(sub) < MODEL_MIN_N:
+            continue
+        x = np.log10([r['avg_viewers'] for r in sub])
+        y = np.log10([r['chatters_per_1000_viewers'] + MODEL_EPS for r in sub])
+        if np.std(x) < 0.05:
+            b, a = 0.0, float(np.mean(y))
+        else:
+            b, a = (float(v) for v in np.polyfit(x, y, 1))
+        res = y - (a + b * x)
+        out[cat] = {'a': round(a, 5), 'b': round(b, 5), 'eps': MODEL_EPS, 'residuals': _summarise(list(res))}
+    return out
+
+
+def expected_ratio(model: dict, viewers: float) -> float:
+    return max(0.0, 10 ** (model['a'] + model['b'] * np.log10(viewers)) - model['eps'])
 
 
 def shipped_baseline() -> dict:
@@ -165,16 +198,28 @@ def load_baseline(db=None) -> dict:
 # --------------------------------------------------------------------------- verdict
 
 def _percentile(value: float, q: dict) -> float | None:
-    """Approximate share of baseline streams with a LOWER value, from stored quantiles."""
+    """Share of baseline streams with a LOWER value, from stored quantiles (q00..q100).
+
+    Ties count half (mid-rank): if 15 % of comparable streams also have 0 chatters, a stream with 0
+    sits at about the 7th percentile, not at the bottom.
+    """
     if not q or q.get('n', 0) == 0 or value is None:
         return None
-    pts = sorted((float(k[1:]) / 100, v) for k, v in q.items() if k.startswith('q'))
-    xs = [v for _, v in pts]
-    ps = [p for p, _ in pts]
-    if value <= xs[0]:
-        return ps[0] * (value / xs[0]) if xs[0] > 0 else ps[0]
-    if value >= xs[-1]:
-        return ps[-1]
+    pts = sorted((int(k[1:]) / 100, v) for k, v in q.items() if k[0] == 'q' and k[1:].isdigit())
+    if not pts:
+        return None
+    ps = np.array([p for p, _ in pts])
+    xs = np.array([v for _, v in pts], dtype=float)
+    eq = np.isclose(xs, value, rtol=0, atol=1e-9)
+    if eq.any():
+        lo, hi = ps[eq].min(), ps[eq].max()
+        if lo == ps[0] and len(ps) > 1 and xs[0] == value:
+            lo = 0.0  # value equals the minimum: the tie block starts at 0
+        return float((lo + hi) / 2)
+    if value < xs[0]:
+        return 0.0
+    if value > xs[-1]:
+        return 1.0
     return float(np.interp(value, xs, ps))
 
 
@@ -187,9 +232,10 @@ def compare(metrics: dict, category: str, base: dict | None = None, min_n: int =
                               'compared with chat activity.']}
     b = bucket(metrics.get('avg_viewers'))
     groups = base.get('groups', {})
+    # Category first: background music chats far less than gaming at any size.
     for key, label in ((f'{category}|{b}', f'{category} streams with {b} viewers'),
+                       (f'{category}|*', f'{category} streams of all sizes'),
                        (f'*|{b}', f'streams with {b} viewers'),
-                       (f'{category}|*', f'{category} streams'),
                        ('*|*', 'all measured streams')):
         g = groups.get(key)
         if g and g['chatters_per_1000_viewers'].get('n', 0) >= min_n:
@@ -200,14 +246,33 @@ def compare(metrics: dict, category: str, base: dict | None = None, min_n: int =
 
     cq = g['chatters_per_1000_viewers']
     val = metrics.get('chatters_per_1000_viewers')
-    p = _percentile(val, cq)
-    level = 'unknown' if p is None else ('far_below' if p <= 0.05 else 'below' if p <= 0.20 else 'normal')
+    models = base.get('models') or {}
+    model_key = category if category in models else ('*' if '*' in models else None)
     sentences = []
-    if p is not None:
-        rel = {'far_below': 'far below', 'below': 'below', 'normal': 'within the normal range of'}[level]
-        sentences.append(
-            f"{val} chatters per 1,000 viewers is {rel} comparable streams: the median for {label} is "
-            f"{cq['q50']}, and {p * 100:.0f} % of them have fewer (baseline: {cq['n']} streams).")
+    if model_key and val is not None and metrics.get('avg_viewers'):
+        mdl = models[model_key]
+        z = np.log10(val + mdl['eps']) - (mdl['a'] + mdl['b'] * np.log10(metrics['avg_viewers']))
+        p = _percentile(float(z), mdl['residuals'])
+        exp = expected_ratio(mdl, metrics['avg_viewers'])
+        n_model = mdl['residuals']['n']
+        level = 'unknown' if p is None else ('far_below' if p <= 0.05 else 'below' if p <= 0.20 else 'normal')
+        if p is not None:
+            rel = {'far_below': 'far below', 'below': 'below', 'normal': 'within the normal range of'}[level]
+            who = f'{model_key} streams' if model_key != '*' else 'streams'
+            sentences.append(
+                f"{val} chatters per minute per 1,000 viewers is {rel} comparable streams: {who} with about "
+                f"{metrics['avg_viewers']:,.0f} viewers typically have {exp:.1f}, and about {p * 100:.0f} % of measured "
+                f"streams sit further below their typical value (baseline: {n_model} streams).")
+        label = f'{who} (curve)' if p is not None else label
+    else:
+        p = _percentile(val, cq)
+        n_model = cq['n']
+        level = 'unknown' if p is None else ('far_below' if p <= 0.05 else 'below' if p <= 0.20 else 'normal')
+        if p is not None:
+            rel = {'far_below': 'far below', 'below': 'below', 'normal': 'within the normal range of'}[level]
+            sentences.append(
+                f"{val} chatters per minute per 1,000 viewers is {rel} comparable streams: the median for {label} is "
+                f"{cq['q50']}, and about {p * 100:.0f} % of them have fewer (baseline: {cq['n']} streams).")
     bshare = metrics.get('bot_like_share_of_viewer_msgs')
     bq = g.get('bot_like_share_of_viewer_msgs', {})
     if bshare is not None and bq.get('n'):
@@ -218,5 +283,5 @@ def compare(metrics: dict, category: str, base: dict | None = None, min_n: int =
     if metrics.get('unmatched_jumps'):
         sentences.append(f"The viewer count jumped {metrics['unmatched_jumps']} time(s) by 25 % or more without the chat following.")
     sentences.append('This is a comparison, not proof: some content (background music, sleeping streams) is naturally quiet.')
-    return {'level': level, 'percentile': p, 'group': label, 'baseline_n': cq['n'], 'baseline_median': cq['q50'],
+    return {'level': level, 'percentile': p, 'group': label, 'baseline_n': n_model, 'baseline_median': cq['q50'],
             'sentences': sentences, 'baseline_source': base.get('source')}
