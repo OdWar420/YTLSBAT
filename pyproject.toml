@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ytlsbat"
+dynamic = ["version"]
+description = "YouTube Livestream Bot Audit Tool: does a stream's viewer count match its chat?"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "yt-dlp>=2026.11.23",
+  "pandas>=2.2",
+  "numpy>=1.26",
+  "requests",
+  "matplotlib",
+]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Environment :: Console",
+  "Topic :: Multimedia :: Video",
+]
+
+[project.optional-dependencies]
+gui = ["streamlit>=1.50", "plotly", "wordcloud", "pillow"]
+dev = ["pytest>=8", "ytlsbat[gui]"]
+
+[project.scripts]
+ytlsbat = "ytlsbat.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/OdWar420/YTLSBAT"
+
+[tool.setuptools.dynamic]
+version = { attr = "ytlsbat.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["ytlsbat*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
