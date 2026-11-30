@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ytlsbat"
-dynamic = ["version"]
+version = "2.0.0.dev0"
 description = "YouTube Livestream Bot Audit Tool: does a stream's viewer count match its chat?"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
   "yt-dlp>=2026.11.23",
   "pandas>=2.2",
@@ -30,9 +30,6 @@ ytlsbat = "ytlsbat.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/OdWar420/YTLSBAT"
-
-[tool.setuptools.dynamic]
-version = { attr = "ytlsbat.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["ytlsbat*"]

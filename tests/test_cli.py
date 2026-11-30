@@ -37,3 +37,14 @@ def test_cache_dir_env(tmp_path, monkeypatch):
     monkeypatch.setenv('YTLSBAT_CACHE', str(tmp_path / 'c'))
     assert cache_dir() == tmp_path / 'c'
     assert cached_chat_path('abc').parent.name == 'abc'
+
+
+def test_version_matches_pyproject():
+    # Kept static in pyproject: on Windows (case-insensitive) setuptools' attr lookup
+    # would find the YTLSBAT.py shim instead of the ytlsbat package.
+    import re
+    from pathlib import Path
+
+    import ytlsbat
+    text = (Path(__file__).parents[1] / 'pyproject.toml').read_text(encoding='utf-8')
+    assert re.search(r'^version = "([^"]+)"', text, re.M).group(1) == ytlsbat.__version__
