@@ -1,4 +1,8 @@
-"""Bot-likeness scoring."""
+"""Bot-likeness scoring.
+
+`explain_scores` (0-100 with reasons) is the v2 score used everywhere. `bot_like_score` /
+`bot_scores` are the original 0-10 heuristic, kept for authors.csv files from YTLSBAT v1.
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -30,3 +34,72 @@ def bot_scores(auth: pd.DataFrame) -> pd.Series:
     gap = col('avg_gap_s', np.nan)
     s = np.minimum(msgs / 50.0, 2.0) + rep * 3.0 + (avg_len <= 8).astype(float) + (gap.notna() & (gap < 12)).astype(float)
     return s.astype(float)
+
+
+# --------------------------------------------------------------------------- v2: explained 0-100 score
+
+SCORE_THRESHOLD = 50  # accounts at or above this are counted as "bot-like"
+
+
+def _num(row, key, default=np.nan):
+    v = row.get(key, default)
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return default
+    return v
+
+
+def explain_account(row) -> tuple[int, list[str]]:
+    """Suspicion score 0-100 for one author row, with the reasons that produced it.
+
+    Points (capped at 100): repetition up to 30, short messages 15, fast cadence 10, clockwork
+    timing 15, low variety 10, volume up to 10, default avatar 5, auto-generated name 5,
+    new account 10. Members, verified channels and old accounts get points taken off.
+    """
+    n = _num(row, 'messages', 0)
+    pts, why = 0.0, []
+
+    rep = _num(row, 'near_dup_ratio', _num(row, 'repetition_ratio', 0))
+    if n >= 3 and rep >= 0.3:
+        p = min(rep, 1.0) * 30
+        pts += p; why.append(f'{rep * 100:.0f} % of messages repeat')
+    avg_len = _num(row, 'avg_len', np.nan)
+    if not np.isnan(avg_len) and n >= 3 and avg_len <= 8:
+        pts += 15 if avg_len <= 4 else 10; why.append(f'messages average {avg_len:.1f} characters')
+    gap = _num(row, 'avg_gap_s')
+    if not np.isnan(gap) and n >= 3 and gap < 12:
+        pts += 10; why.append(f'a message every {gap:.1f} s on average')
+    cv = _num(row, 'gap_cv')
+    if not np.isnan(cv) and n >= 5 and cv < 0.35:
+        pts += 15; why.append(f'very regular timing (variation {cv:.2f})')
+    ent = _num(row, 'msg_entropy')
+    if not np.isnan(ent) and n >= 5 and ent < 2.0:
+        pts += 10; why.append(f'tiny vocabulary (entropy {abs(ent):.1f})')
+    if n >= 20:
+        p = min(n / 100, 1.0) * 10
+        pts += p; why.append(f'{int(n)} messages')
+    if bool(row.get('default_avatar', False)) and pts > 0:
+        pts += 5; why.append('default avatar')
+    if bool(row.get('autogen_handle', False)) and pts > 0:
+        pts += 5; why.append('auto-generated name')
+    age = _num(row, 'account_age_days')
+    if not np.isnan(age):
+        if age < 30:
+            pts += 10; why.append(f'account {int(age)} days old')
+        elif age > 3 * 365:
+            pts -= 10; why.append(f'account {age / 365:.0f} years old (−)')
+    if bool(row.get('is_member', False)):
+        pts -= 20; why.append('channel member (−)')
+    if bool(row.get('is_verified', False)):
+        pts -= 30; why.append('verified channel (−)')
+    return int(round(max(0.0, min(100.0, pts)))), why
+
+
+def explain_scores(auth: pd.DataFrame) -> pd.DataFrame:
+    """Add 'suspicion' (0-100) and 'reasons' columns to an authors table."""
+    out = auth.copy()
+    res = [explain_account(r) for r in out.to_dict('records')]
+    out['suspicion'] = [r[0] for r in res]
+    out['reasons'] = ['; '.join(r[1]) for r in res]
+    return out

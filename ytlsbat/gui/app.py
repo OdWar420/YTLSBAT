@@ -1,107 +1,72 @@
-# ytlsbat/gui/app.py — YouTube Livestream Bot Activity Tracker
-# Find‑in‑chat, report button toggles, clearer tooltips, footer polish. English‑only UI.
+# ytlsbat/gui/app.py — YTLSBAT GUI (Streamlit). English-only UI.
 #
 # Run:  ytlsbat gui   (or: streamlit run ytlsbat_gui.py)
+#
+# Paste a finished stream (replay audit) or a live stream (live check), or upload CSVs from the CLI.
+# All analysis comes from the ytlsbat package; this file only presents it.
 
 import io
-import re
-import zipfile
 import logging
 import os
+import re
 import sys
 import time
+import zipfile
 
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-from wordcloud import WordCloud
 from PIL import Image
+from wordcloud import WordCloud
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-from ytlsbat.score import bot_scores  # noqa: E402
-from ytlsbat.signals import STAFF_CLASSES  # noqa: E402
+from ytlsbat.coord import coordination_summary  # noqa: E402
+from ytlsbat.score import SCORE_THRESHOLD, bot_scores, explain_scores  # noqa: E402
+from ytlsbat.signals import STAFF_CLASSES, authors_stats, stream_summary  # noqa: E402
 
-# ---------------------------
-# App config & minimal CSS
-# ---------------------------
-st.set_page_config(page_title="YT Live Chat Analyzer", layout="wide")
-# --- session defaults (run before any inputs) ---
-if "min_msgs_filter" not in st.session_state:
-    st.session_state["min_msgs_filter"] = 0
-if "min_msgs_autoset" not in st.session_state:
-    st.session_state["min_msgs_autoset"] = False
-if "authors_loaded" not in st.session_state:
-    st.session_state["authors_loaded"] = False
-
-# If authors were loaded earlier and we haven't auto-bumped yet, bump to 2 now
-if st.session_state["authors_loaded"] and not st.session_state["min_msgs_autoset"]:
-    if st.session_state["min_msgs_filter"] == 0:
-        st.session_state["min_msgs_filter"] = 2
-    st.session_state["min_msgs_autoset"] = True
-# --- end session defaults ---
-
-logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
-log = logging.getLogger("ytla")
+st.set_page_config(page_title="YTLSBAT", layout="wide")
+log = logging.getLogger("ytlsbat.gui")
 
 st.markdown(
     """
     <style>
-      /* Bigger KPI labels */
-      div[data-testid="stMetricLabel"] > span { font-size: 1.05rem; font-weight: 700; }
-      /* Center + bold table headers */
+      div[data-testid="stMetricLabel"] > span { font-size: 1.0rem; font-weight: 700; }
       .stDataFrame thead th { text-align: center !important; font-weight: 700 !important; }
-      .stDataFrame thead tr th div { justify-content: center; }
-      /* Footer emojis larger */
-      .odwar-emojis { font-size: 2.8rem; line-height: 1; }
-      .odwar-footer { color: #BBC; }
+      .verdict { border-left: 6px solid var(--c); padding: .6rem 1rem; margin: .4rem 0 1rem; background: rgba(127,127,127,.08); border-radius: 6px; }
+      .ytl-footer { color: #9a9a9a; text-align: center; font-size: .9rem; }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# Session-state log buffer
-if "log_text" not in st.session_state:
-    st.session_state.log_text = ""
-log_box = st.empty()
+PROMO_RX = re.compile(r"\b(member|subscribe|sub|join|donate|sponsor|promo|discount|code|merch|like\s+and\s+subscribe)\b", re.IGNORECASE)
+LEVEL_COLORS = {'far_below': '#d92d20', 'below': '#f79009', 'normal': '#12b76a', 'unknown': '#98a2b3'}
 
-def ui_log(msg: str):
-    ts = time.strftime("%Y-%m-%d %H:%M:%S")
-    line = f"{ts} - {msg}"
-    st.session_state.log_text += ("" if not st.session_state.log_text else "\n") + line
-    tail = "\n".join(st.session_state.log_text.splitlines()[-14:]) or " "
-    log_box.code(tail, language="text")
-    log.info(msg)
-
-# ---------------------------
+# ---------------------------------------------------------------------------
 # Helpers
-# ---------------------------
+# ---------------------------------------------------------------------------
+
 
 def normalize_timestamps(df: pd.DataFrame) -> pd.DataFrame:
-    """Create df['t_norm'] in seconds since start, from df['timestamp'] (various units)."""
+    """df['t_norm'] = seconds since the first message, from df['timestamp'] (various units)."""
     if 't_norm' in df.columns:
         return df
     if 'timestamp' not in df.columns:
         raise ValueError("CSV must contain a 'timestamp' column")
-
     s = pd.to_numeric(df['timestamp'], errors='coerce')
     if s.notna().sum() == 0:
         ts = pd.to_datetime(df['timestamp'], errors='coerce')
-        base = ts.min()
-        df['t_norm'] = (ts - base).dt.total_seconds()
-        ui_log("Parsed datetime timestamps; normalized to seconds")
+        df['t_norm'] = (ts - ts.min()).dt.total_seconds()
         return df
-
     s = s.fillna(s.min())
     if s.max() > 1e12:
-        df['t_norm'] = (s - s.min()) / 1e6; ui_log("Normalization: microseconds → seconds")
+        df['t_norm'] = (s - s.min()) / 1e6
     elif s.max() > 1e9:
-        df['t_norm'] = (s - s.min()) / 1e3; ui_log("Normalization: milliseconds → seconds")
-    elif s.max() < 24*60 and s.mean() < 60 and s.std() < 120:
-        df['t_norm'] = s * 60.0; ui_log("Normalization: minutes → seconds")
+        df['t_norm'] = (s - s.min()) / 1e3
     else:
-        df['t_norm'] = s - s.min(); ui_log("Normalization: seconds (start=0)")
+        df['t_norm'] = s - s.min()
     return df
 
 
@@ -113,497 +78,423 @@ def format_hms(seconds: float, drop_seconds: bool = False) -> str:
     if seconds < 0 or not np.isfinite(seconds):
         return "0:00:00"
     s = int(seconds)
-    h = s // 3600
-    m = (s % 3600) // 60
-    sec = s % 60
-    out = f"{h}:{m:02d}:{sec:02d}"
-    return out if not drop_seconds else out[:-3]
+    out = f"{s // 3600}:{(s % 3600) // 60:02d}:{s % 60:02d}"
+    return out[:-3] if drop_seconds else out
 
 
-def make_activity(df: pd.DataFrame, target_secs: int, max_intervals: int, auto_adjust: bool) -> tuple[pd.DataFrame, int]:
-    """Return (activity_df with sec,count), actual_interval_secs used. Safe for empty df."""
+def make_activity(df: pd.DataFrame, target_secs: int, max_intervals: int, auto_adjust: bool):
+    """(activity df with sec,count; interval actually used). Safe for empty input."""
     if df.empty or df['t_norm'].isna().all():
         return pd.DataFrame({"sec": [], "count": []}), max(1, int(target_secs))
-    span = float((df['t_norm'].max() - df['t_norm'].min()))
+    span = float(df['t_norm'].max() - df['t_norm'].min())
     span = 1.0 if (not np.isfinite(span) or span <= 0) else span
     win = max(1, int(target_secs))
     if auto_adjust:
         while span / win > max_intervals:
             win *= 2
     start = float(df['t_norm'].min())
-    stop = float(df['t_norm'].max()) + win
-    edges = np.arange(start, stop, win, dtype=float)
+    edges = np.arange(start, float(df['t_norm'].max()) + win, win, dtype=float)
     if edges.size < 2:
         edges = np.array([start, start + win], dtype=float)
     counts, _ = np.histogram(df['t_norm'].values, bins=edges)
-    mids = (edges[:-1] + edges[1:]) / 2.0
-    act = pd.DataFrame({"sec": mids, "count": counts})
-    return act, win
-
-def build_time_strings(sec_series: pd.Series, unit: str) -> pd.Series:
-    """Return human friendly time strings for hover. Supports H:MM only."""
-    if unit == "H:MM":
-        return sec_series.apply(lambda s: format_hms(s, drop_seconds=True))  # H:MM
-    else:
-        return sec_series.astype(str)  # not used for Seconds/Minutes/Hours
+    return pd.DataFrame({"sec": (edges[:-1] + edges[1:]) / 2.0, "count": counts}), win
 
 
-def build_plotly_timechart(act: pd.DataFrame, unit: str, title: str) -> go.Figure:
-    # Compute x for axis math
-    if unit == "Seconds":
-        x = act["sec"]
-        x_title = "Seconds since start"
-    elif unit == "Minutes":
-        x = act["sec"] / 60.0
-        x_title = "Minutes since start"
-    elif unit == "Hours":
-        x = act["sec"] / 3600.0
-        x_title = "Hours since start"
-    elif unit == "H:MM":
-        x = act["sec"]
-        x_title = "H:MM since start"
-    else:
-        raise ValueError(f"Unsupported unit: {unit}")
-
-    base_df = pd.DataFrame({"x": x, "count": act["count"]})
-
-    fig = px.line(base_df, x="x", y="count", title=title)
-    fig.update_traces(
-        name="Messages per interval",
-        showlegend=True,
-        line=dict(color="#1f77b4", width=2)
-    )
-
-    # Optional nicer hover for H:MM only
-    if unit == "H:MM":
-        hover = build_time_strings(act["sec"], unit)
-        fig.update_traces(
-            hovertemplate="Time: %{customdata}<br>Count: %{y}<extra></extra>",
-            customdata=hover
-        )
-
-    fig.update_layout(xaxis_title=x_title, yaxis_title="Messages",
-                      legend=dict(orientation='h', yanchor='top', y=-0.22, xanchor='left', x=0))
-    return fig
+def x_for(sec: pd.Series, unit: str) -> pd.Series:
+    return sec / {'Minutes': 60.0, 'Hours': 3600.0}.get(unit, 1.0)
 
 
-# ---------------------------
-# Sidebar controls (plain language)
-# ---------------------------
+def x_title(unit: str) -> str:
+    return {'Seconds': 'Seconds since start', 'Minutes': 'Minutes since start',
+            'Hours': 'Hours since start', 'H:MM': 'H:MM since start'}[unit]
 
-st.sidebar.markdown(
-    "<h1 style='text-align:center; font-size:44px; font-weight:bold;'>Settings</h1>",
-    unsafe_allow_html=True
-)
 
+def legend_below():
+    return dict(orientation='h', yanchor='top', y=-0.22, xanchor='left', x=0)
+
+
+def verdict_box(v: dict):
+    if not v or not v.get('sentences'):
+        return
+    items = ''.join(f'<li>{s}</li>' for s in v['sentences'])
+    st.markdown(f"<div class='verdict' style='--c:{LEVEL_COLORS.get(v.get('level'), '#98a2b3')}'>"
+                f"<b>Compared with other live streams</b><ul>{items}</ul>"
+                f"<small>Baseline: {v.get('baseline_source')}</small></div>", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# Data loading (cached)
+# ---------------------------------------------------------------------------
+
+
+@st.cache_data(show_spinner=False)
+def load_replay(url: str):
+    from ytlsbat.fetch import fetch_chat_replay, fetch_video_metadata
+    meta = fetch_video_metadata(url, prefer_cache=True)
+    chat = fetch_chat_replay(url, meta)
+    return meta, chat
+
+
+def analyse(chat: pd.DataFrame, auth: pd.DataFrame | None = None):
+    if auth is None:
+        auth = authors_stats(chat)
+    if 'suspicion' not in auth.columns:
+        auth = explain_scores(auth)
+    return auth
+
+
+# ---------------------------------------------------------------------------
+# Sidebar
+# ---------------------------------------------------------------------------
+
+st.sidebar.markdown("<h1 style='text-align:center;font-size:40px;font-weight:bold;'>Settings</h1>", unsafe_allow_html=True)
 lowercase = st.sidebar.checkbox("Normalize case (a→A)", value=True, help="Treat ‘Hi’ and ‘hi’ as the same.")
-stretch   = st.sidebar.checkbox("Collapse repeated letters", value=True, help="Turns ‘YOOOO’ into ‘YOO’.")
-
+stretch = st.sidebar.checkbox("Collapse repeated letters", value=True, help="Turns ‘YOOOO’ into ‘YOO’.")
 c1, c2 = st.sidebar.columns(2)
 with c1:
-    target_secs = st.number_input(
-        "Time interval (seconds)", min_value=1, value=60, step=1,
-        help="Each point on the chart summarizes this many seconds of chat. The bigger the interval, the smoother the graph."
-    )
+    target_secs = st.number_input("Time interval (seconds)", min_value=1, value=60, step=1,
+                                  help="Each point on the chart summarizes this many seconds. Bigger = smoother.")
 with c2:
-    max_intervals_cap = st.number_input(
-        "Maximum intervals", min_value=50, value=5000, step=50,
-        help="To keep the chart fast, we limit how many intervals can be shown. If it would exceed this number, Auto‑fit widens each interval automatically."
-    )
-
-auto_adjust = st.sidebar.checkbox(
-    "Auto‑fit intervals for speed", value=True,
-    help="Keeps the interval count under the maximum by widening intervals automatically so the chart stays responsive."
-)
+    max_intervals_cap = st.number_input("Maximum intervals", min_value=50, value=5000, step=50,
+                                        help="Auto‑fit widens the interval if the chart would need more points than this.")
+auto_adjust = st.sidebar.checkbox("Auto‑fit intervals for speed", value=True)
 unit = st.sidebar.radio("Time unit", ["Seconds", "Minutes", "Hours", "H:MM"], index=1)
-
 start_s = st.sidebar.number_input("Start time (sec)", min_value=0, value=0, step=1)
-end_s   = st.sidebar.number_input("End time (sec, -1 = end)", min_value=-1, value=-1, step=1)
-
-# Top messages: slider + Show all
-col_tm1, col_tm2 = st.sidebar.columns([3,1])
-with col_tm1:
-    top_limit = st.sidebar.slider("Top messages to show", 10, 1000, 200)
-with col_tm2:
-    show_all = st.sidebar.checkbox("All", value=False, help="Show all unique messages (ignores the slider).")
-
+end_s = st.sidebar.number_input("End time (sec, -1 = end)", min_value=-1, value=-1, step=1)
+top_limit = st.sidebar.slider("Top messages to show", 10, 1000, 200)
+show_all = st.sidebar.checkbox("Show all messages", value=False)
 st.sidebar.markdown("---")
 st.sidebar.subheader("Message filters")
-inc_kw = st.sidebar.text_input("Include keywords", help="Use comma to separate multiple words (optional). Leave empty to keep all.")
-exc_kw = st.sidebar.text_input("Exclude keywords", help="Use comma to separate multiple words (optional).")
-adv_on = st.sidebar.checkbox("Advanced patterns (optional)", value=False, help="Special matching syntax for power users. Leave off if unsure.")
-adv_inc = st.sidebar.text_input("Advanced include pattern", value="" if not adv_on else "",
-                                help="Advanced matching using special syntax. Used only if not empty.")
-adv_exc = st.sidebar.text_input("Advanced exclude pattern", value="" if not adv_on else "",
-                                help="Advanced matching using special syntax. Used only if not empty.")
-
+inc_kw = st.sidebar.text_input("Include keywords", help="Comma separated. Empty = keep all.")
+exc_kw = st.sidebar.text_input("Exclude keywords", help="Comma separated.")
+adv_inc = st.sidebar.text_input("Advanced include pattern (regex)")
+adv_exc = st.sidebar.text_input("Advanced exclude pattern (regex)")
 st.sidebar.markdown("---")
-show_auth_panel = st.sidebar.checkbox("Show author details (authors.csv)", True, help="Upload authors.csv to unlock the author analytics panel.")
-min_msgs_filter = st.sidebar.number_input(
-    "Minimum messages per author",
-    min_value=0, max_value=1000,
-    # value=st.session_state["min_msgs_filter"],  # commented out to avoid Streamlit warning about default plus Session State set
-    key="min_msgs_filter"
-)
-
-min_bot_filter  = st.sidebar.number_input("Minimum suspicion score", 0.0, 10.0, 0.0, step=0.1,
-                                          help="0–10. 0 = include everyone. Raise this to focus on more bot‑like accounts.")
-
+min_msgs_filter = st.sidebar.number_input("Minimum messages per author", min_value=0, max_value=1000, value=2)
+min_susp = st.sidebar.slider("Minimum suspicion (0–100)", 0, 100, 0,
+                             help=f"0 = show everyone. Accounts at {SCORE_THRESHOLD}+ count as bot-like.")
 st.sidebar.markdown("---")
 if st.sidebar.button("Start over"):
     for k in list(st.session_state.keys()):
         del st.session_state[k]
-    # st.experimental_rerun()  # removed in modern Streamlit
     st.rerun()
-# ---------------------------
-# File uploads
-# ---------------------------
-st.title("YouTube Livestream Bot Activity Tracker – by OdWar")
 
-st.markdown("<h3 style='font-size:20px; font-weight:bold;'>Upload chat.csv</h3>", unsafe_allow_html=True)
-up_chat = st.file_uploader("Upload chat.csv", type=["csv"], key="chat_csv", label_visibility="collapsed")
+# ---------------------------------------------------------------------------
+# Source
+# ---------------------------------------------------------------------------
 
-st.markdown("<h3 style='font-size:20px; font-weight:bold;'>Upload authors.csv (optional but recommended)</h3>", unsafe_allow_html=True)
-up_auth = st.file_uploader("Upload authors.csv (optional but recommended)", type=["csv"], key="authors_csv", label_visibility="collapsed")
+st.title("YTLSBAT — YouTube Livestream Bot Audit")
+st.caption("Does a stream's viewer count match its chat? Paste a stream, or upload CSVs made by the command line tool.")
 
-# Mark that authors.csv is loaded, then rerun (the bump happens before the sidebar inputs)
-if up_auth is not None and not st.session_state["authors_loaded"]:
-    st.session_state["authors_loaded"] = True
-    # st.experimental_rerun()  # removed in modern Streamlit
-    st.rerun()
-if up_chat is None:
-    st.info("Upload a chat.csv exported by `ytlsbat audit` (or YTLSBAT.py) to begin.")
-    ui_log("Waiting for chat.csv upload…")
+source = st.radio("Source", ["Finished stream (URL)", "Live stream (URL)", "Upload CSV files"],
+                  horizontal=True, key="source", label_visibility="collapsed")
+
+if source == "Finished stream (URL)":
+    col_u, col_b = st.columns([5, 1])
+    with col_u:
+        url = st.text_input("Replay URL", key="replay_url", placeholder="https://www.youtube.com/watch?v=...",
+                            label_visibility="collapsed")
+    with col_b:
+        go_btn = st.button("Analyze", key="analyze_replay", type="primary", width="stretch")
+    if go_btn and url.strip():
+        with st.spinner("Downloading chat replay (cached after the first time)…"):
+            try:
+                meta, chat = load_replay(url.strip())
+                st.session_state['data'] = {'meta': meta, 'chat': chat, 'auth': None, 'kind': 'replay'}
+                st.session_state.pop('live', None)
+            except Exception as e:
+                st.error(f"Could not analyse this stream: {e}")
+
+elif source == "Live stream (URL)":
+    col_u, col_m, col_b = st.columns([4, 1.4, 1.2])
+    with col_u:
+        lurl = st.text_input("Live URL", key="live_url", placeholder="https://www.youtube.com/watch?v=...  or  /@channel/live",
+                             label_visibility="collapsed")
+    with col_m:
+        minutes = st.slider("Minutes", 1, 30, 10, key="live_minutes")
+    with col_b:
+        live_btn = st.button("Start live check", key="start_live", type="primary", width="stretch")
+    st.caption("Reads the viewer count every minute while recording the chat. Keep this tab open until it finishes.")
+    if live_btn and lurl.strip():
+        from ytlsbat.baseline import bucket, category_of, compare
+        from ytlsbat.live import run_check
+        from ytlsbat.store import save_live_check
+        from ytlsbat.fetch import cache_dir
+        with st.status(f"Live check running for {minutes} min…", expanded=True) as status:
+            try:
+                chk = run_check(lurl.strip(), minutes=minutes, workdir=cache_dir() / 'gui_live',
+                                progress=lambda m: status.write(m.replace('[live] ', '')))
+                chk.metrics['category'] = category_of(chk.meta)
+                chk.metrics['bucket'] = bucket(chk.metrics.get('avg_viewers'))
+                chk.verdict = compare(chk.metrics, chk.metrics['category'])
+                save_live_check(chk)
+                st.session_state['live'] = chk
+                st.session_state['data'] = {'meta': chk.meta, 'chat': chk.chat, 'auth': None, 'kind': 'live'}
+                status.update(label="Live check finished", state="complete")
+            except Exception as e:
+                status.update(label=f"Live check failed: {e}", state="error")
+
+else:
+    st.markdown("**chat.csv** (required) and **authors.csv** (optional) from `ytlsbat audit`")
+    up_chat = st.file_uploader("Upload chat.csv", type=["csv"], key="chat_csv")
+    up_auth = st.file_uploader("Upload authors.csv", type=["csv"], key="authors_csv")
+    if up_chat is not None:
+        chat_df = pd.read_csv(up_chat)
+        auth_df = pd.read_csv(up_auth) if up_auth is not None else None
+        st.session_state['data'] = {'meta': {}, 'chat': chat_df, 'auth': auth_df, 'kind': 'csv'}
+
+data = st.session_state.get('data')
+if not data:
+    st.info("Paste a stream URL above (or upload chat.csv) to begin.")
     st.stop()
 
-# ---------------------------
-# Load & preprocess chat
-# ---------------------------
-ui_log("Reading chat.csv…")
-df = pd.read_csv(up_chat)
-ui_log(f"Loaded {len(df)} rows with columns: {list(df.columns)}")
+# ---------------------------------------------------------------------------
+# Prepare
+# ---------------------------------------------------------------------------
 
+meta, df = data['meta'], data['chat'].copy()
 if 'message' not in df.columns or 'author' not in df.columns:
     st.error("chat.csv must contain 'message' and 'author' columns.")
     st.stop()
+if df.empty:
+    st.warning("This stream has no chat messages.")
+    st.stop()
+for c in ('author_channel_id',):
+    if c not in df.columns:
+        df[c] = ''
+df['message'] = df['message'].fillna('').astype(str)
+df['author'] = df['author'].fillna('').astype(str)
+df['author_channel_id'] = df['author_channel_id'].fillna('').astype(str)
 
-msgs = df['message'].astype(str)
-if lowercase: msgs = msgs.str.casefold()
-if stretch:   msgs = msgs.apply(collapse_stretch)
+auth = data['auth']
+if auth is None:
+    auth = analyse(df)
+else:
+    if 'author_class' not in auth.columns:
+        auth['author_class'] = 'viewer'
+    if 'suspicion' not in auth.columns:
+        auth = explain_scores(auth) if {'messages', 'avg_len'}.issubset(auth.columns) else auth.assign(
+            suspicion=(bot_scores(auth) * 100 / 7).clip(0, 100).round(), reasons='(v1 authors.csv)')
+for c in ('author', 'author_channel_id'):
+    auth[c] = auth[c].fillna('').astype(str) if c in auth.columns else ''
+
+msgs = df['message']
+if lowercase:
+    msgs = msgs.str.casefold()
+if stretch:
+    msgs = msgs.apply(collapse_stretch)
 df['message_n'] = msgs
-
 df = normalize_timestamps(df)
-end_s_eff = float(df['t_norm'].max()) if end_s < 0 else min(float(df['t_norm'].max()), float(end_s))
-mask = (df['t_norm'] >= float(start_s)) & (df['t_norm'] <= end_s_eff)
-df_v = df.loc[mask].copy()
-ui_log(f"Time normalized and bounded: {start_s}–{end_s_eff:.3f} sec (kept {len(df_v)} rows)")
+end_eff = float(df['t_norm'].max()) if end_s < 0 else min(float(df['t_norm'].max()), float(end_s))
+df_v = df[(df['t_norm'] >= float(start_s)) & (df['t_norm'] <= end_eff)].copy()
 
-# Message filters
-if inc_kw.strip():
-    kws = [k.strip() for k in inc_kw.split(',') if k.strip()]
-    rx = re.compile('|'.join(map(re.escape, kws)), re.IGNORECASE)
-    df_v = df_v[df_v['message_n'].str.contains(rx, na=False)]
-    ui_log(f"Include keywords: {kws} → {len(df_v)} rows left")
-if exc_kw.strip():
-    kws = [k.strip() for k in exc_kw.split(',') if k.strip()]
-    rx = re.compile('|'.join(map(re.escape, kws)), re.IGNORECASE)
-    df_v = df_v[~df_v['message_n'].str.contains(rx, na=False)]
-    ui_log(f"Exclude keywords: {kws} → {len(df_v)} rows left")
+for kw, keep in ((inc_kw, True), (exc_kw, False)):
+    kws = [k.strip() for k in kw.split(',') if k.strip()]
+    if kws:
+        hit = df_v['message_n'].str.contains('|'.join(map(re.escape, kws)), case=False, regex=True, na=False)
+        df_v = df_v[hit if keep else ~hit]
+for pat, keep in ((adv_inc, True), (adv_exc, False)):
+    if pat.strip():
+        try:
+            hit = df_v['message_n'].str.contains(pat, flags=re.IGNORECASE, regex=True, na=False)
+            df_v = df_v[hit if keep else ~hit]
+        except re.error as e:
+            st.warning(f"Pattern error: {e}")
+df_v['ad_flag'] = df_v['message_n'].map(lambda m: bool(PROMO_RX.search(m)))
 
-if adv_inc.strip():
-    try:
-        df_v = df_v[df_v['message_n'].str.contains(adv_inc, flags=re.IGNORECASE, regex=True, na=False)]
-        ui_log(f"Advanced include applied → {len(df_v)} rows left")
-    except re.error as e:
-        st.warning(f"Advanced include pattern error: {e}")
-if adv_exc.strip():
-    try:
-        df_v = df_v[~df_v['message_n'].str.contains(adv_exc, flags=re.IGNORECASE, regex=True, na=False)]
-        ui_log(f"Advanced exclude applied → {len(df_v)} rows left")
-    except re.error as e:
-        st.warning(f"Advanced exclude pattern error: {e}")
+staff_mask = auth['author_class'].isin(STAFF_CLASSES)
+staff_names = set(auth.loc[staff_mask, 'author'])
+flag_threshold = max(min_susp, SCORE_THRESHOLD) if min_susp else SCORE_THRESHOLD
+flagged_names = set(auth.loc[~staff_mask & (auth['suspicion'] >= flag_threshold), 'author'])
+summary = stream_summary(df, auth)
 
-if df_v.empty:
-    st.warning("No messages left after filters. Clear filters or widen time interval.")
+if meta.get('title'):
+    st.markdown(f"#### {meta.get('title')}")
+    st.caption(f"{meta.get('uploader') or ''} · {meta.get('webpage_url') or ''}")
 
-# ---------------------------
-# KPI strip
-# ---------------------------
-col1, col2, col3, col4, col5, col6 = st.columns(6)
-span = max(1.0, float(end_s_eff) - float(start_s))
-col1.metric("Messages", f"{len(df_v):,}")
-col2.metric("Unique authors", f"{df_v['author'].nunique():,}")
-col3.metric("Avg / sec",  f"{(len(df_v)/span):.3f}")
-col4.metric("Avg / min",  f"{(len(df_v)/(span/60)):.2f}")
-col5.metric("Avg / 10 min", f"{(len(df_v)/(span/600)):.2f}")
-col6.metric("Avg / hour", f"{(len(df_v)/(span/3600)):.2f}")
+# ---------------------------------------------------------------------------
+# Tabs
+# ---------------------------------------------------------------------------
 
-# ---------------------------
-# Activity chart + Ad/self‑promo overlay
-# ---------------------------
-with st.container():
-    act, actual_interval = make_activity(df_v, int(target_secs), int(max_intervals_cap), bool(auto_adjust))
-    fig = build_plotly_timechart(act, unit, title=f"Messages over time (interval={actual_interval}s)")
+live = st.session_state.get('live') if data.get('kind') == 'live' else None
+tab_names = (["Live check"] if live is not None else []) + ["Overview", "Accounts", "Acting together", "Messages", "History"]
+tabs = dict(zip(tab_names, st.tabs(tab_names)))
 
-    # Ad/self‑promo overlay (% in interval)
-    promo_rx = re.compile(r"\b(member|subscribe|sub|join|donate|sponsor|promo|discount|code|merch|like\s+and\s+subscribe)\b", re.IGNORECASE)
-    df_v['ad_flag'] = df_v['message_n'].apply(lambda m: bool(promo_rx.search(m)))
+if live is not None:
+    with tabs["Live check"]:
+        m = live.metrics
+        verdict_box(live.verdict)
+        k = st.columns(5)
+        k[0].metric("Chatters per 1,000 viewers", m.get('chatters_per_1000_viewers'))
+        k[1].metric("Average viewers", f"{m.get('avg_viewers') or 0:,}")
+        k[2].metric("Viewers who chatted", f"{m.get('viewer_chatters', 0):,}")
+        k[3].metric("Messages / min", m.get('messages_per_min'))
+        k[4].metric("Bot-like share", f"{m.get('bot_like_share_of_viewer_msgs', 0) * 100:.0f} %")
+        mins = live.minutes
+        if not mins.empty:
+            fig = go.Figure()
+            fig.add_trace(go.Bar(x=mins['minute'], y=mins['chatters'], name='Chatters per minute',
+                                 marker_color='#d9aa55', opacity=.6, yaxis='y2'))
+            fig.add_trace(go.Scatter(x=mins['minute'], y=mins['viewers'], name='Concurrent viewers',
+                                     mode='lines+markers', line=dict(color='#1f77b4', width=3)))
+            fig.update_layout(title="Viewers vs chatters", xaxis_title="Minute of the check",
+                              yaxis=dict(title='Viewers', rangemode='tozero'),
+                              yaxis2=dict(title='Chatters', overlaying='y', side='right', rangemode='tozero', showgrid=False),
+                              legend=legend_below())
+            st.plotly_chart(fig, width="stretch")
+        if m.get('viewer_jumps'):
+            st.markdown("**Viewer jumps (25 % or more)**")
+            st.dataframe(pd.DataFrame(m['viewer_jumps']), width="stretch", hide_index=True)
 
+with tabs["Overview"]:
+    span = max(1.0, float(end_eff) - float(start_s))
+    k = st.columns(6)
+    k[0].metric("Messages", f"{len(df_v):,}")
+    k[1].metric("Unique authors", f"{df_v['author'].nunique():,}")
+    k[2].metric("Avg / min", f"{len(df_v) / (span / 60):.1f}")
+    k[3].metric("Channel staff & bots", f"{summary.get('staff_authors', 0)}",
+                help="Owner, moderators and known chat bots: never counted as bot-like viewers.")
+    k[4].metric("Bot-like viewer accounts", f"{summary.get('bot_like_authors', 0)}")
+    k[5].metric("Bot-like share", f"{summary.get('bot_like_share_of_viewer_msgs', 0) * 100:.1f} %",
+                help="Share of viewer messages from accounts with suspicion ≥ 50.")
+
+    act, interval = make_activity(df_v, int(target_secs), int(max_intervals_cap), bool(auto_adjust))
+    fig = px.line(pd.DataFrame({'x': x_for(act['sec'], unit), 'count': act['count']}), x='x', y='count',
+                  title=f"Messages over time (interval={interval}s)")
+    fig.update_traces(name="Messages per interval", showlegend=True, line=dict(color="#1f77b4", width=2))
+    if unit == "H:MM":
+        fig.update_traces(customdata=act['sec'].map(lambda s: format_hms(s, True)),
+                          hovertemplate="Time: %{customdata}<br>Count: %{y}<extra></extra>")
     if not act.empty:
-        # Use exactly the same interval edges as the main chart, so the share can never exceed 100 %
-        edges = np.append(act['sec'].values - actual_interval / 2.0, act['sec'].values[-1] + actual_interval / 2.0)
-        if edges.size >= 2 and np.isfinite(edges).all():
-            ad_counts, _ = np.histogram(df_v.loc[df_v['ad_flag'], 't_norm'].values, bins=edges)
-            rate = pd.Series(ad_counts / act['count'].replace(0, np.nan).values * 100.0).fillna(0)
-
-            # X for overlay
-            if unit == "Seconds":
-                x_vals = act['sec']
-            elif unit == "Minutes":
-                x_vals = act['sec'] / 60.0
-            elif unit == "Hours":
-                x_vals = act['sec'] / 3600.0
-            else:
-                x_vals = act['sec']
-
-            fig.add_trace(go.Scatter(
-                x=x_vals, y=rate, name='Ad / self‑promo %', mode='lines', yaxis='y2', line=dict(color="#ff7f0e", width=2),
-                hovertemplate="share=%{y:.1f}%<extra></extra>"
-            ))
-            fig.update_layout(yaxis2=dict(title='Ad / self‑promo %', overlaying='y', side='right', range=[0, 100], ticksuffix='%', showgrid=False))
-
+        edges = np.append(act['sec'].values - interval / 2.0, act['sec'].values[-1] + interval / 2.0)
+        ad_counts, _ = np.histogram(df_v.loc[df_v['ad_flag'], 't_norm'].values, bins=edges)
+        rate = pd.Series(ad_counts / act['count'].replace(0, np.nan).values * 100.0).fillna(0)
+        fig.add_trace(go.Scatter(x=x_for(act['sec'], unit), y=rate, name='Ad / self‑promo %', mode='lines', yaxis='y2',
+                                 line=dict(color="#ff7f0e", width=2), hovertemplate="share=%{y:.1f}%<extra></extra>"))
+        fig.update_layout(yaxis2=dict(title='Ad / self‑promo %', overlaying='y', side='right', range=[0, 100],
+                                      ticksuffix='%', showgrid=False))
+    fig.update_layout(xaxis_title=x_title(unit), yaxis_title="Messages", legend=legend_below())
     st.plotly_chart(fig, width="stretch")
+    ad_share = df_v['ad_flag'].mean() * 100 if len(df_v) else 0.0
+    st.info(f"About {ad_share:.1f} % of chat messages contained words like ‘member’, ‘subscribe’, ‘join’, ‘donate’ or ‘promo code’.")
 
-# ---------------------------
-# Top Messages, Find‑in‑chat & who‑said‑it
-# ---------------------------
-with st.container():
-    st.subheader("Top Messages")
-    st.caption("The list reflects your current filters.")
+    if st.button("Prepare report (ZIP)"):
+        top_rows = df_v['message_n'].value_counts() if show_all else df_v['message_n'].value_counts().head(int(top_limit))
+        accounts_csv = auth.sort_values('suspicion', ascending=False).to_csv(index=False)
+        html = (f"<!doctype html><html><head><meta charset='utf-8'><title>YTLSBAT report</title></head><body>"
+                f"<h1>YTLSBAT report</h1><p>{meta.get('title') or ''}</p><p>Messages analysed: {len(df_v):,}</p>"
+                f"<p>Time range: {format_hms(float(start_s))} – {format_hms(end_eff)} (interval={interval}s)</p>"
+                f"<p>Bot-like share of viewer messages: {summary.get('bot_like_share_of_viewer_msgs', 0) * 100:.1f} %</p>"
+                f"<p>Ad / self-promo share: {ad_share:.2f} %</p></body></html>")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as zf:
+            zf.writestr('summary.html', html)
+            zf.writestr('top_messages.csv', top_rows.rename_axis('message').reset_index(name='count').to_csv(index=False))
+            zf.writestr('activity.csv', act.to_csv(index=False))
+            zf.writestr('accounts.csv', accounts_csv)
+        st.download_button("Download report (ZIP)", buf.getvalue(),
+                           file_name=f"ytlsbat_report_{time.strftime('%Y%m%d_%H%M%S')}.zip", mime="application/zip")
 
-    # Find in chat (simple keywords, comma‑separated)
-    find_q = st.text_input("Find in chat (keywords)", help="Type one or more words, separated by comma. Case‑insensitive. Uses current filters and time range.")
+with tabs["Accounts"]:
+    a = auth.copy()
+    a = a[(a['messages'] >= min_msgs_filter) & (a['suspicion'] >= min_susp)]
+    a = a.sort_values(['suspicion', 'messages'], ascending=False)
+    show = {'author': 'Author', 'author_class': 'Role', 'messages': 'Messages', 'suspicion': 'Suspicion (0–100)',
+            'reasons': 'Why', 'account_created': 'Account created', 'subs': 'Subscribers'}
+    cols = [c for c in show if c in a.columns and not (c in ('account_created', 'subs') and a[c].isna().all())]
+    t = a[cols].rename(columns=show)
+    t.insert(0, '#', np.arange(1, len(t) + 1))
+    st.dataframe(t, width="stretch", hide_index=True,
+                 column_config={'Suspicion (0–100)': st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d")})
+    st.caption(f"Suspicion counts repeats, very short messages, fast or clockwork timing, tiny vocabulary, default avatar, "
+               f"auto-generated name and account age; members and verified channels get points off. {SCORE_THRESHOLD}+ = bot-like. "
+               "Owner, moderators and known chat bots (StreamElements, Nightbot, …) are shown with their Role and never counted as bot-like.")
+
+    act_all, interval = make_activity(df_v, int(target_secs), int(max_intervals_cap), bool(auto_adjust))
+    groups = [("Most likely organic", ~df_v['author'].isin(flagged_names | staff_names), "#1f77b4", None),
+              (f"Bot-like (suspicion ≥ {flag_threshold})", df_v['author'].isin(flagged_names), "#d62728", None),
+              ("Channel staff & chat bots", df_v['author'].isin(staff_names), "#8a8a8a", 'dot')]
+    fig2 = go.Figure()
+    for name, mask, color, dash in groups:
+        act_g, _ = make_activity(df_v[mask], interval, int(max_intervals_cap), False)
+        if not act_g.empty:
+            fig2.add_trace(go.Scatter(x=x_for(act_g['sec'], unit), y=act_g['count'], name=name, mode='lines',
+                                      line=dict(color=color, dash=dash)))
+    fig2.update_layout(title="Organic vs automated (messages per interval)", xaxis_title=x_title(unit),
+                       yaxis_title='Messages per interval', legend=legend_below())
+    st.plotly_chart(fig2, width="stretch")
+
+with tabs["Acting together"]:
+    coord = coordination_summary(df, auth)
+    c = coord['counts']
+    k = st.columns(3)
+    k[0].metric("Copy bursts", c['copy_bursts'], help="Same message from 4+ accounts within 20 s (short chants ignored).")
+    k[1].metric("Synchronised groups", c['presence_groups'], help="5+ accounts with the same first and last minute (3+ minutes).")
+    k[2].metric("Name families", c['name_families'], help="4+ handles built from one template.")
+    if not coord['copy_bursts'].empty:
+        st.markdown("**Same message from several accounts within seconds**")
+        st.dataframe(coord['copy_bursts'], width="stretch", hide_index=True)
+        st.caption("Fans chant together too. Look for promotional or generic lines repeated by accounts that otherwise never talk.")
+    if not coord['synchronized_presence'].empty:
+        st.markdown("**Accounts that start and stop chatting in the same minutes**")
+        st.dataframe(coord['synchronized_presence'], width="stretch", hide_index=True)
+    if not coord['name_families'].empty:
+        st.markdown("**Handles built from one template**")
+        st.dataframe(coord['name_families'], width="stretch", hide_index=True)
+    if not any(c.values()):
+        st.success("No accounts acting together were found.")
+
+with tabs["Messages"]:
+    find_q = st.text_input("Find in chat (keywords)", help="Comma separated, case-insensitive; uses current filters.")
     if find_q.strip():
         qws = [q.strip() for q in find_q.split(',') if q.strip()]
-        rx = re.compile('|'.join(map(re.escape, qws)), re.IGNORECASE)
-        found = df_v[df_v['message_n'].str.contains(rx, na=False)]['message_n'].value_counts().reset_index()
-        found.columns = ['message', 'count']
-        st.dataframe(found, width="stretch", hide_index=True)
-
-    common_trivial = ['w', 'ww', 'www', 'yo', 'hi', '1', 'gg', 'me']
-    exclude_sel = st.multiselect("Exclude these from ranking (optional)", options=common_trivial, default=[])
-    custom_excl  = st.text_input("Custom exclusions (comma‑separated)")
-    exclude_set = set(exclude_sel)
-    if custom_excl.strip():
-        exclude_set.update([s.strip() for s in custom_excl.split(',') if s.strip()])
-
-    series = df_v['message_n']
-    if exclude_set:
-        series = series[~series.isin(list(exclude_set))]
-
+        found = df_v[df_v['message_n'].str.contains('|'.join(map(re.escape, qws)), case=False, regex=True, na=False)]
+        st.dataframe(found['message_n'].value_counts().rename_axis('message').reset_index(name='count'),
+                     width="stretch", hide_index=True)
+    excl = st.multiselect("Exclude from ranking", options=['w', 'ww', 'www', 'yo', 'hi', '1', 'gg', 'me'], default=[])
+    series = df_v['message_n'][~df_v['message_n'].isin(excl)]
     vc = series.value_counts()
-    if not show_all:
-        vc = vc.head(int(top_limit))
-    top = vc.reset_index(); top.columns = ['message','count']
-    top.index = np.arange(1, len(top)+1)
+    top = (vc if show_all else vc.head(int(top_limit))).rename_axis('message').reset_index(name='count')
     st.dataframe(top, width="stretch", hide_index=True)
+    sel = st.selectbox("See who said a message", options=top['message'].tolist() if not top.empty else [])
+    if sel:
+        st.dataframe(df_v[df_v['message_n'] == sel]['author'].value_counts().rename_axis('author').reset_index(name='times'),
+                     width="stretch", hide_index=True)
 
-    sel_msg = st.selectbox("See who said a message", options=top['message'].tolist() if not top.empty else [])
-    if sel_msg:
-        breakdown = df_v[df_v['message_n'] == sel_msg]['author'].value_counts().reset_index()
-        breakdown.columns = ['author', 'times']
-        breakdown.index = np.arange(1, len(breakdown) + 1)
-        st.caption(f"Message: {sel_msg}")
-        st.dataframe(breakdown, width="stretch", hide_index=True)
-
-# ---------------------------
-# Author analytics (when authors.csv present)
-# ---------------------------
-if show_auth_panel and up_auth is not None:
     st.markdown("---")
-    st.subheader("Author analytics (from authors.csv)")
-    auth = pd.read_csv(up_auth)
-
-    for c in ['author', 'author_channel_id']:
-        if c not in auth.columns:
-            auth[c] = ''
-
-    # Approximate bot_score if missing
-    if 'bot_score' not in auth.columns:
-        auth['bot_score'] = bot_scores(auth)
-    if 'author_class' not in auth.columns:  # authors.csv from YTLSBAT v1
-        auth['author_class'] = 'viewer'
-    staff_mask = auth['author_class'].isin(STAFF_CLASSES)
-    staff_ids = set(auth.loc[staff_mask, 'author_channel_id'].dropna().astype(str)) - {''}
-    staff_names = set(auth.loc[staff_mask, 'author'].dropna().astype(str))
-    overlay_threshold = float(min_bot_filter) if min_bot_filter > 0 else 3.0
-    flagged = auth[~staff_mask & (auth['bot_score'] >= overlay_threshold)]
-    sus_ids = set(flagged['author_channel_id'].dropna().astype(str)) - {''}
-    sus_names = set(flagged['author'].dropna().astype(str))
-
-    # Friendly names
-    rename_map = {
-        'author': 'Author',
-        'author_channel_id': 'Author channel id',
-        'messages': 'Messages',
-        'avg_gap_s': 'Typical gap (sec)',
-        'avg_len': 'Avg length (chars)',
-        'repetition_ratio': 'Repeat share',
-        'msg_entropy': 'Vocab variety',
-        'author_class': 'Role',
-        'gap_cv': 'Timing regularity (CV)',
-        'near_dup_ratio': 'Near-repeat share',
-        'emoji_only_ratio': 'Emoji-only share',
-        'default_avatar': 'Default avatar',
-        'autogen_handle': 'Auto-generated name',
-        'account_created': 'Account created',
-        'account_age_days': 'Account age (days)',
-        'bot_score': 'Suspicion score (0–10)',
-        'subs': 'Subscribers',
-        'video_count': 'Video count',
-    }
-    cols_existing = [c for c in rename_map if c in auth.columns]
-    auth = auth.rename(columns={c: rename_map[c] for c in cols_existing})
-
-    # Hide raw helper columns the table does not need
-    auth = auth.drop(columns=[c for c in ('burstiness', 'is_owner', 'is_moderator', 'is_verified', 'is_member',
-                                         'member_months', 'hidden_subs') if c in auth.columns])
-    # Drop always‑empty cols
-    for c in ['Subscribers', 'Video count', 'Account created', 'Account age (days)']:
-        if c in auth.columns and auth[c].isna().all():
-            auth = auth.drop(columns=[c])
-
-    filt = (auth.get('Messages', pd.Series([0]*len(auth))) >= min_msgs_filter) & (auth.get('Suspicion score (0–10)', pd.Series([0.0]*len(auth))) >= min_bot_filter)
-    auth_f = auth[filt].copy().sort_values(['Suspicion score (0–10)','Messages'], ascending=False)
-    auth_f.insert(0, '#', np.arange(1, len(auth_f)+1))
-
-    st.dataframe(auth_f, width="stretch", hide_index=True)
-
-    # Visible explainer
-    st.markdown("**How we estimate the suspicion score**\n\n- Frequent short repeats\n- Very fast timing between their messages\n- Low vocabulary variety\n\nHigher score means more likely to be automated. "
-                "**Role** shows the channel owner, moderators and known chat bots (StreamElements, Nightbot, ...): "
-                "they are automated or privileged by design and are never counted as bot-like viewers.")
-
-    # Overlay: organic vs automated
-    try:
-        ids_col = df_v['author_channel_id'].fillna('').astype(str) if 'author_channel_id' in df_v.columns else pd.Series('', index=df_v.index)
-        names_col = df_v['author'].fillna('').astype(str)
-        is_staff = ids_col.isin(staff_ids) | names_col.isin(staff_names)
-        is_susp = ~is_staff & (ids_col.isin(sus_ids) | names_col.isin(sus_names))
-        df_s = df_v[is_susp]
-        df_o = df_v[~is_susp & ~is_staff]
-        df_st = df_v[is_staff]
-        act_s, _ = make_activity(df_s, actual_interval, max_intervals_cap, False)
-        act_o, _ = make_activity(df_o, actual_interval, max_intervals_cap, False)
-        act_st, _ = make_activity(df_st, actual_interval, max_intervals_cap, False)
-        xdiv = {'Minutes': 60.0, 'Hours': 3600.0}.get(unit, 1.0)
-
-        if not act_s.empty or not act_o.empty:
-            if unit == "Seconds":
-                x_s = act_s['sec']; x_o = act_o['sec']
-            elif unit == "Minutes":
-                x_s = act_s['sec']/60.0; x_o = act_o['sec']/60.0
-            elif unit == "Hours":
-                x_s = act_s['sec']/3600.0; x_o = act_o['sec']/3600.0
-            else:
-                x_s = act_s['sec']; x_o = act_o['sec']
-
-            fig2 = go.Figure()
-            if not act_o.empty:
-                fig2.add_trace(go.Scatter(x=x_o, y=act_o['count'], name='Most likely organic authors', mode='lines', line=dict(color="#1f77b4")))
-            if not act_s.empty:
-                fig2.add_trace(go.Scatter(x=x_s, y=act_s['count'], name=f'Most likely automated (score ≥ {overlay_threshold:g})', mode='lines', line=dict(color="#d62728")))
-            if not act_st.empty:
-                fig2.add_trace(go.Scatter(x=act_st['sec'] / xdiv, y=act_st['count'], name='Channel staff & chat bots', mode='lines', line=dict(color="#8a8a8a", dash='dot')))
-            fig2.update_layout(title="Organic vs automated (messages per interval)", xaxis_title=unit, yaxis_title='Messages per interval', legend=dict(orientation='h', yanchor='top', y=-0.22, xanchor='left', x=0))
-            st.plotly_chart(fig2, width="stretch")
-    except Exception as e:
-        st.warning(f"Could not build overlay: {e}")
-
-# ---------------------------
-# Insights
-# ---------------------------
-with st.container():
-    st.subheader("Insights")
-    total_msgs = len(df_v)
-    ad_hits = int(df_v.get('ad_flag', pd.Series([False]*len(df_v))).sum())
-    ad_share = (ad_hits / max(1, total_msgs)) * 100
-    st.info(f"About {ad_share:.2f}% of chat messages contained words like ‘member’, ‘subscribe’, ‘join’, ‘donate’, or ‘promo code’. Use together with the chart and author analytics.")
-
-# ---------------------------
-# Report ZIP (derived artifacts only) — toggle buttons
-# ---------------------------
-with st.container():
-    st.markdown("---")
-    st.subheader("Save Report")
-
-    if 'report_ready' not in st.session_state:
-        st.session_state.report_ready = False
-        st.session_state.report_bytes = None
-        st.session_state.report_name = None
-
-    if not st.session_state.report_ready:
-        if st.button("Prepare report (ZIP)"):
-            ui_log("Preparing ZIP report…")
-            top_rows = (df_v['message_n'].value_counts() if show_all else df_v['message_n'].value_counts().head(int(top_limit)))
-            top_csv = top_rows.rename_axis('message').reset_index(name='count').to_csv(index=False)
-            act_df, _ = make_activity(df_v, int(target_secs), int(max_intervals_cap), bool(auto_adjust))
-            act_csv = act_df.to_csv(index=False)
-            patterns_html = f"<p>Include keywords: {inc_kw or '(none)'}<br>Exclude keywords: {exc_kw or '(none)'}<br>Advanced include: {adv_inc or '(none)'}<br>Advanced exclude: {adv_exc or '(none)'}<br>Unit: {unit}</p>"
-            html = f"""
-<!doctype html><html><head><meta charset='utf-8'><title>YTLA Report</title></head><body>
-<h1>YTLA Report</h1>
-<p>Rows analyzed: {len(df_v):,}</p>
-<p>Time range: {format_hms(float(start_s))} – {format_hms(float(end_s_eff))} (interval={actual_interval}s)</p>
-<p>Ad/self‑promo share: {ad_share:.2f}%</p>
-{patterns_html}
-</body></html>
-"""
-            zip_buf = io.BytesIO()
-            with zipfile.ZipFile(zip_buf, 'w') as zf:
-                zf.writestr('summary.html', html)
-                zf.writestr('top_messages.csv', top_csv)
-                zf.writestr('activity.csv', act_csv)
-            zip_buf.seek(0)
-            ts_name = time.strftime('%Y%m%d_%H%M%S')
-            st.session_state.report_bytes = zip_buf.getvalue()
-            st.session_state.report_name = f"ytla_report_{ts_name}.zip"
-            st.session_state.report_ready = True
-    else:
-        clicked = st.download_button(
-            "Download report (ZIP)", st.session_state.report_bytes,
-            file_name=st.session_state.report_name, mime="application/zip"
-        )
-        if clicked:
-            # Reset to allow building a new one
-            st.session_state.report_ready = False
-            st.session_state.report_bytes = None
-            st.session_state.report_name = None
-
-# ---------------------------
-# Word Cloud (bottom) — dark toggle only; PNG stays full‑res; scales with layout
-# ---------------------------
-with st.container():
-    st.markdown("---")
-    st.subheader("Word Cloud")
     wc_dark = st.checkbox("Dark background for word cloud", value=True)
-
-    text_series = df_v['message_n'].dropna().astype(str)
-    total_chars = int(text_series.str.len().sum())
-    if total_chars > 2_000_000:
-        st.info("Word cloud skipped because the text is very large.")
-    else:
-        bg = 'black' if wc_dark else 'white'
-        wc = WordCloud(width=2200, height=1100, background_color=bg, colormap='tab20').generate(" ".join(text_series))
+    text = " ".join(df_v['message_n'].dropna().astype(str))
+    if 0 < len(text) <= 2_000_000:
+        wc = WordCloud(width=2200, height=1100, background_color='black' if wc_dark else 'white',
+                       colormap='tab20').generate(text)
         img = Image.fromarray(wc.to_array())
         st.image(img, width="stretch")
-        buf_png = io.BytesIO(); img.save(buf_png, format='PNG'); buf_png.seek(0)
-        st.download_button("Download word cloud (PNG)", buf_png.getvalue(), file_name="wordcloud.png", mime="image/png")
+        png = io.BytesIO()
+        img.save(png, format='PNG')
+        st.download_button("Download word cloud (PNG)", png.getvalue(), file_name="wordcloud.png", mime="image/png")
 
-# ---------------------------
-# Footer
-# ---------------------------
-st.markdown("<hr style='opacity:.2'>", unsafe_allow_html=True)
-st.markdown("<div class='odwar-footer' style='text-align:center; font-weight:700; font-style:italic; color:#4d4d4d;'>Spot the clue, file the proof, report the fraud, and make the community shine.</div>",unsafe_allow_html=True)
-st.markdown("<div class='odwar-footer odwar-emojis' style='text-align:center;'>🕵️‍♂️➡️👀➡️📂➡️📝➡️💰➡️🚫🎥😈➡️🌟</div>", unsafe_allow_html=True)
-st.markdown("<div class='odwar-footer' style='text-align:center; font-weight:700; color:#4d4d4d;'>YouTube Livestream Bot Activity Tracker – by OdWar</div>", unsafe_allow_html=True)
+with tabs["History"]:
+    from ytlsbat.store import list_checks, recurring_accounts
+    try:
+        rows = list_checks(limit=50)
+    except Exception as e:  # unwritable cache dir etc.
+        rows = []
+        st.warning(f"Local database not available: {e}")
+    if rows:
+        hist = pd.DataFrame([{'#': r['id'], 'when': time.strftime('%Y-%m-%d %H:%M', time.localtime(r['started'] or 0)),
+                              'kind': r['kind'], 'title': r['title'],
+                              'avg viewers': r['metrics'].get('avg_viewers'),
+                              'chatters / 1k viewers': r['metrics'].get('chatters_per_1000_viewers'),
+                              'bot-like share': r['metrics'].get('bot_like_share_of_viewer_msgs')} for r in rows])
+        st.dataframe(hist, width="stretch", hide_index=True)
+        rec = recurring_accounts(min_streams=3, min_channels=2)
+        st.markdown("**Accounts seen chatting in 3+ stored streams across 2+ channels**")
+        if rec:
+            st.dataframe(pd.DataFrame(rec).drop(columns=['stream_channels']), width="stretch", hide_index=True)
+        else:
+            st.caption("None yet. Every audit and live check is remembered; recurring accounts appear here over time.")
+    else:
+        st.caption("No stored checks yet. Audits and live checks are saved automatically.")
+
+st.markdown("<hr style='opacity:.2'><div class='ytl-footer'>YTLSBAT · evidence to look closer, not proof on its own</div>",
+            unsafe_allow_html=True)
