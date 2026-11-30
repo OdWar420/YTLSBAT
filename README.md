@@ -1,9 +1,92 @@
-# YTLSBAT — Complete Operator Guide & FAQ
-**Tools covered:**
-- **CLI:** `YTLSBAT.py` (YouTube Livestream Bot Audit Tool)
-- **GUI:** `ytlsbat_gui.py` (YouTube Livestream Bot Activity Tracker)
+<p align="center">
+  <img src="media/banner.png" alt="YTLSBAT, YouTube Livestream Bot Audit: was that livestream chat people, or scripts? Read the replay and find out." width="100%">
+</p>
 
-This guide explains **how to install, run, and understand** both tools, with plain‑English explanations of every control and common issues. No fluff, just what you need.
+<p align="center">
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white">
+  <img alt="yt-dlp" src="https://img.shields.io/badge/chat%20via-yt--dlp-d9aa55?style=for-the-badge&logo=youtube&logoColor=white">
+  <img alt="Streamlit GUI" src="https://img.shields.io/badge/GUI-Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white">
+  <img alt="Windows, Linux, macOS" src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux%20%7C%20macOS-17130d?style=for-the-badge">
+  <img alt="No API key needed" src="https://img.shields.io/badge/API%20key-optional-00d4ff?style=for-the-badge">
+</p>
+
+<p align="center">
+  <img src="media/demo.gif" alt="The YTLSBAT GUI on a real 7-hour replay: messages over time with ad share, organic versus automated accounts, author analytics, top messages and a word cloud" width="100%"><br>
+  <sub><i>The real GUI on a real 7-hour gaming stream replay (3,602 messages). Viewer names are replaced with <code>@viewer_NNN</code> and the channel is not named.</i></sub>
+</p>
+
+<p align="center"><b>Bought views look fine on a counter.<br>The chat is where the scripts give themselves away.</b></p>
+
+YTLSBAT downloads the chat replay of a finished YouTube livestream, measures every author (how often, how fast,
+how repetitive, how varied), and shows you when the chat was people talking and when it was accounts posting
+the same two characters every ten seconds. It runs on your own PC, needs no login, and needs no API key unless
+you want subscriber counts for the authors.
+
+| | |
+|---|---|
+| 🧭 **Fits your need?** | [Is this for you](#is-this-for-you) |
+| ⚡ **Install** | `pip install -r requirements.txt`, then [Windows quick start](#windows--cmd-quick-start) |
+| 🔎 **Run** | `python YTLSBAT.py --url "<replay URL>" --out out`, then `streamlit run ytlsbat_gui.py` |
+| 🖼️ **See it** | [Screenshots](#screenshots) |
+| 🗺️ **Status** | [Honest status](#honest-status) |
+
+> **Not affiliated with YouTube or Google.** YTLSBAT reads public chat replays the same way your browser does
+> (through [yt-dlp](https://github.com/yt-dlp/yt-dlp)). The suspicion score is a heuristic, not proof:
+> use it to look closer, never to accuse someone on its own. See [Privacy & Ethics](#privacy--ethics).
+
+<p align="center">
+  <img src="media/numbers.png" alt="One real replay: 3,602 chat messages read from a 7-hour replay with 446 authors, 11 seconds to fetch and analyse, 12 percent ad or self-promo, 36 percent from 30 bot-like accounts including the channel's own chat bot, 0 API units needed" width="100%">
+  <br><sub>One real replay, measured 2026-11-30 with the CLI and GUI in this repo. The 36 % includes the channel's own moderation bot, which the score rightly flags as automated.</sub>
+</p>
+
+## Is this for you?
+
+- [ ] You want to know whether a **finished** livestream's chat was real people or padded with scripted accounts
+  (the chat replay only exists after the stream has ended).
+- [ ] You are a **sponsor, agency or streamer** who wants numbers to go with a gut feeling, or a moderator
+  who wants to see when the spam waves hit.
+- [ ] You can run **Python 3.10+** and a couple of commands in a terminal (Windows steps below).
+- [ ] *(Optional)* a free **YouTube Data API key** if you also want subscriber and video counts per author.
+
+## What it does
+
+<p align="center"><img src="media/built.png" alt="Chat replay, activity over time, suspicion score, ad and promo share, organic versus automated, who said it, word cloud, reports" width="100%"></p>
+
+| | |
+|---|---|
+| **CLI** (`YTLSBAT.py`) | fetches metadata and the full chat replay, writes `chat.csv`, `authors.csv`, `timeseries.csv` and a static `report.html` |
+| **GUI** (`ytlsbat_gui.py`) | upload the CSVs and explore: time range, interval, keyword filters, suspicion threshold, ZIP report |
+| **Suspicion score** | 0 to 10; rises with many messages, high repeat share, very short messages and gaps under 12 s |
+| **Ad / self-promo share** | share of messages per interval with words like *member, subscribe, join, donate, promo code* |
+| **Quota-safe enrichment** | optional subscriber and video counts, 50 channels per API unit, hard ceiling, dry-run, stops cleanly on quota errors |
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="media/gui-activity.png" alt="Messages over time in 5-minute intervals with the ad / self-promo share as a second line"><br><sub><b>Messages over time.</b> Volume in blue, ad / self-promo share in orange.</sub></td>
+    <td width="50%"><img src="media/gui-organic-vs-automated.png" alt="Organic versus automated: two lines, likely people in blue and likely bots in red"><br><sub><b>Organic vs automated.</b> The opening spike was mostly bot-like accounts.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="media/gui-authors.png" alt="Author analytics table sorted by suspicion score"><br><sub><b>Author analytics.</b> Top account: 113 messages, average 1.8 characters, 81 % repeats.</sub></td>
+    <td width="50%"><img src="media/gui-top-messages.png" alt="Top messages table: the most repeated chat lines and their counts"><br><sub><b>Top messages.</b> Pick any line and see who said it.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="media/gui-wordcloud.png" alt="Word cloud of the whole chat replay" width="100%"><br><sub><b>Word cloud.</b> Promo lines dominate this replay.</sub></td>
+  </tr>
+</table>
+
+## Honest status
+
+- **Works today (verified 2026-11-30)** on a real replay with yt-dlp 2026.11.23, pandas 3.1, Streamlit 1.67, Python 3.13.
+- The chat download used to rely on `chat-downloader`, which stopped working against current YouTube;
+  it now uses yt-dlp's `live_chat` track. YouTube changes often: if downloads break, run `pip install -U yt-dlp` first.
+- Only **finished** streams with a chat replay work. Live and upcoming streams are refused with a clear message.
+- The suspicion score is a simple, transparent heuristic. Channel bots (StreamElements, Nightbot) score high too,
+  because they *are* automated; judge the rest with the charts and the who-said-it view.
+- API enrichment (subscriber and video counts) was not re-tested in this round; the rest was.
+
+---
 
 ## Windows / cmd Quick Start
 Below are two ways to install and run on Windows. **We recommend Python’s built‑in `venv`**. 
@@ -27,7 +110,7 @@ Conda works, but is heavier and can be slower to solve environments.
    ```
 4) **Run the CLI** (example with your command):
    ```cmd
-   python "X:\YTLSBAT\YTLSBAT.py" --url "https://www.youtube.com/watch?v=bsEMPCSWu1o" --out out --api-key YOUR_API_KEY_HERE --batch-size 50 --max-units 9900
+   python "X:\YTLSBAT\YTLSBAT.py" --url "https://www.youtube.com/watch?v=K8t_F7nAiLo" --out out --api-key YOUR_API_KEY_HERE --batch-size 50 --max-units 9900
    ```
    *(If you don’t need author enrichment, omit `--api-key`.)*
 
@@ -38,8 +121,6 @@ Conda works, but is heavier and can be slower to solve environments.
    Upload `out\chat.csv` (and optionally `out\authors.csv`).
 
 ### Option B — Using **Conda** (works, but heavier)
-> You mentioned Conda felt cumbersome; still, here’s the exact path if you need it.
-
 1) **Create env** (example name `ytlsbat`):
    ```cmd
    conda create -n ytlsbat python=3.11 -y
@@ -88,7 +169,7 @@ pip install --upgrade pip
 pip install -r requirements.txt
 
 REM 4) Run CLI (with API enrichment)
-python "X:\YTLSBAT\YTLSBAT.py" --url "https://www.youtube.com/watch?v=bsEMPCSWu1o" --out out --api-key YOUR_API_KEY_HERE --batch-size 50 --max-units 9900
+python "X:\YTLSBAT\YTLSBAT.py" --url "https://www.youtube.com/watch?v=K8t_F7nAiLo" --out out --api-key YOUR_API_KEY_HERE --batch-size 50 --max-units 9900
 
 REM 5) Or run GUI
 streamlit run ytlsbat_gui.py
@@ -410,6 +491,10 @@ streamlit run ytlsbat_gui.py
 ### One‑liner you can quote to sponsors
 > “About X% of the chat looked like ad/self‑promo, and Y% of messages likely came from automated accounts—based on short, repeated messages posted at very fast cadence with low word variety. We cross‑checked with the activity chart and author analytics.”
 
----
-Need anything else added (screenshots, a printable PDF, or a short training video outline)? Ping me and I’ll extend this guide.
+## How it was made
 
+Written in Python with pandas, yt-dlp, Streamlit, Plotly and WordCloud. The 2026-11 refresh (yt-dlp chat
+download, timestamp and ad-share fixes, this README and its images) was done together with Claude Code.
+The images in `media/` are real screenshots of the GUI on an anonymised copy of one replay, framed by the scripts
+in [`media/src/`](media/src/): `capture_gui.py` (Playwright screenshots), `build_demo_gif.py` (the GIF) and
+`art.html` (banner, numbers and feature cards).
