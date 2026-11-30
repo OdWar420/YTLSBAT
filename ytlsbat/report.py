@@ -26,6 +26,62 @@ def to_png_b64(fig):
     return f"data:image/png;base64,{b64.b64encode(buf.getvalue()).decode('ascii')}"
 
 
+def coordination_html(coord: dict, table_html) -> str:
+    """Shared 'Accounts acting together' section."""
+    parts = ['<h2>Accounts acting together</h2>']
+    b, p, f = coord['copy_bursts'], coord['synchronized_presence'], coord['name_families']
+    if b.empty and p.empty and f.empty:
+        parts.append('<p>No copy bursts, synchronised groups or name families found.</p>')
+        return ''.join(parts)
+    if not b.empty:
+        parts.append('<h3>Same message from several accounts within seconds</h3>')
+        parts.append(table_html(b, ['text', 'accounts', 'messages', 'start_s', 'span_s'], max_rows=30))
+        parts.append('<p class="note">Fans chant together too (greetings, hype lines). Look for promotional or '
+                     'generic lines repeated by accounts that otherwise never talk.</p>')
+    if not p.empty:
+        parts.append('<h3>Accounts that start and stop chatting in the same minutes</h3>')
+        parts.append(table_html(p, ['first_minute', 'last_minute', 'accounts', 'messages', 'examples'], max_rows=30))
+    if not f.empty:
+        parts.append('<h3>Handles built from one template</h3>')
+        parts.append(table_html(f, ['pattern', 'accounts', 'messages', 'examples'], max_rows=30))
+    return ''.join(parts)
+
+
+def render_channel_report(channel: str, trend: pd.DataFrame, outdir: str) -> str:
+    import html as _html
+    import matplotlib.pyplot as plt
+    plt.switch_backend('Agg')
+    esc = lambda s: _html.escape('' if s is None else str(s))  # noqa: E731
+    img = ''
+    if len(trend) >= 2:
+        fig, ax1 = plt.subplots(figsize=(10, 3.4))
+        x = range(len(trend))
+        ax1.plot(x, trend['chatters_per_1000_views'], marker='o', color='#1f77b4', lw=2)
+        ax1.set_ylabel('Chatters per 1,000 views', color='#1f77b4'); ax1.set_ylim(bottom=0)
+        ax2 = ax1.twinx()
+        ax2.plot(x, trend['bot_like_share'] * 100, marker='s', color='#d62728', lw=1.5, ls='--')
+        ax2.set_ylabel('Bot-like share of chat (%)', color='#d62728'); ax2.set_ylim(0, 100)
+        ax1.set_xticks(list(x)); ax1.set_xticklabels(trend['date'], rotation=35, ha='right', fontsize=8)
+        ax1.set_title('Trend over recent streams')
+        img = to_png_b64(fig)
+    rows = ''.join('<tr>' + ''.join(f'<td>{esc(v)}</td>' for v in r) + '</tr>' for r in trend.itertuples(index=False))
+    th = ''.join(f'<th>{esc(c)}</th>' for c in trend.columns)
+    html = f"""<!doctype html><html><head><meta charset="utf-8"><title>YTLSBAT channel audit</title>
+<style>body{{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:24px}} img{{max-width:100%;border:1px solid #eee;border-radius:8px}}
+table{{border-collapse:collapse;width:100%;margin:10px 0 24px}}th,td{{border:1px solid #ddd;padding:6px 8px;font-size:13px}}th{{background:#f4f4f4;text-align:left}}
+.note{{color:#666;font-size:13px}}</style></head><body>
+<h1>Channel audit: {esc(channel)}</h1>
+{f'<img src="{img}">' if img else ''}
+<table><thead><tr>{th}</tr></thead><tbody>{rows}</tbody></table>
+<p class="note">Replays only show the total view count, not how many watched at the same time, so "chatters per 1,000 views"
+is mainly useful as a trend within one channel. For the viewer side, run <code>ytlsbat check</code> while the channel is live.</p>
+</body></html>"""
+    path = os.path.join(outdir, 'channel_report.html')
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write(html)
+    return path
+
+
 def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
                    auth_df: pd.DataFrame, phrase_df: pd.DataFrame, outdir: str) -> str:
     import matplotlib.pyplot as plt
@@ -64,6 +120,8 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
         topbots = pd.DataFrame()
         staff = pd.DataFrame()
     summary = stream_summary(df_chat, auth_df) if not auth_df.empty else {}
+    from .coord import coordination_summary
+    coord = coordination_summary(df_chat, auth_df) if not auth_df.empty and not df_chat.empty else None
     clusters = creation_clusters(auth_df) if not auth_df.empty else pd.DataFrame()
 
     def esc(s):
@@ -155,6 +213,9 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
         html.append('<h2>Channel staff and chat bots</h2>')
         html.append(table_html(staff, ['author', 'author_class', 'messages', 'avg_gap_s', 'repetition_ratio'], max_rows=50))
 
+    if coord is not None:
+        html.append(coordination_html(coord, table_html))
+
     if not clusters.empty:
         html.append('<h2>Accounts created close together</h2>')
         html.append('<p class="note">Groups of 5+ chatting accounts created within 7 days of each other (from API enrichment).</p>')
@@ -208,6 +269,16 @@ def render_live_report(check, outdir: str) -> str:
         top = ''.join(f"<tr><td>{esc(r.author)}</td><td>{esc(r.author_class)}</td><td>{int(r.messages)}</td>"
                       f"<td>{r.repetition_ratio:.2f}</td></tr>" for r in a.itertuples())
     cpk = m.get('chatters_per_1000_viewers')
+    live_coord = ''
+    if check.chat is not None and not check.chat.empty and check.authors is not None and not check.authors.empty:
+        from .coord import coordination_summary
+
+        def _tbl(df, cols, max_rows=30):
+            head = ''.join(f'<th>{esc(c)}</th>' for c in cols)
+            body = ''.join('<tr>' + ''.join(f'<td>{esc(getattr(r, c))}</td>' for c in cols) + '</tr>'
+                           for r in df.head(max_rows).itertuples())
+            return f'<table><tr>{head}</tr>{body}</table>'
+        live_coord = coordination_html(coordination_summary(check.chat, check.authors), _tbl)
     v = getattr(check, 'verdict', None) or {}
     colors = {'far_below': '#b42318', 'below': '#b54708', 'normal': '#067647', 'unknown': '#555'}
     verdict_html = ''
@@ -236,6 +307,7 @@ Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer sample
 {f'<img src="{img}">' if img else ''}
 <h2>Viewer jumps</h2>
 {'<table><tr><th>Minute</th><th>Viewers</th><th>Messages that minute</th><th>Chat follows?</th></tr>' + rows + '</table>' if rows else '<p>No viewer jumps of 25 % or more during the check.</p>'}
+{live_coord}
 <h2>Most active chatters</h2>
 {'<table><tr><th>Author</th><th>Role</th><th>Messages</th><th>Repeat share</th></tr>' + top + '</table>' if top else '<p><i>No chat during the check.</i></p>'}
 <p class="note">Chatters per 1,000 viewers = unique chatting viewers (channel staff and known chat bots excluded) during the
