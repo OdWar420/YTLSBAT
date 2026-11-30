@@ -1,0 +1,111 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root{--bg0:#0a0a0b;--bg1:#1a140e;--gold:#d9aa55;--gold2:#e8c27a;--cream:#f3ebdd;--muted:#a59a88;--cyan:#00d4ff;--coral:#e0866a;--line:#3a3127}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#000;font-family:Lato,sans-serif;color:var(--cream)}
+  .card{position:relative;border-radius:22px;border:1.5px solid #2b241c;overflow:hidden;
+        background:radial-gradient(1200px 500px at 72% 40%, #2a2016 0%, transparent 60%),
+                   radial-gradient(600px 400px at 85% 50%, rgba(0,212,255,.07) 0%, transparent 70%),
+                   linear-gradient(120deg,var(--bg0),var(--bg1))}
+  /* banner */
+  #banner{width:1280px;height:460px;padding:78px 72px}
+  .kicker{font-weight:700;font-size:21px;letter-spacing:.42em;color:var(--gold)}
+  .rule{width:380px;height:2px;margin:20px 0 26px;background:linear-gradient(90deg,var(--gold),transparent)}
+  .title{font-weight:900;font-size:118px;letter-spacing:.06em;line-height:.95;color:var(--cream)}
+  .sub{font-weight:300;font-size:46px;letter-spacing:.32em;color:var(--gold);margin-top:8px}
+  .tag{font-size:31px;margin-top:26px;color:var(--cream)}
+  .chips{position:absolute;left:72px;bottom:34px;font-weight:700;font-size:15.5px;letter-spacing:.2em;color:var(--muted)}
+  .emblem{position:absolute;right:70px;top:62px;width:330px;height:330px}
+  /* numbers */
+  #numbers{width:1280px;height:206px;padding:24px;display:flex;gap:18px}
+  .n{flex:1;position:relative;border:1.5px solid var(--line);border-radius:16px;padding:22px 20px 0 26px;background:rgba(255,255,255,.015)}
+  .n::before{content:"";position:absolute;left:-1px;top:0;bottom:0;width:4px;border-radius:4px;background:var(--c)}
+  .n b{display:block;font-weight:900;font-size:50px;line-height:1;color:var(--c)}
+  .n span{display:block;font-weight:700;font-size:18px;white-space:nowrap;margin-top:12px}
+  .n i{display:block;font-style:normal;font-size:14.5px;white-space:nowrap;color:var(--muted);margin-top:6px}
+  /* built grid */
+  #built{width:1280px;padding:30px;display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  .f{border:1.5px solid var(--line);border-radius:16px;padding:20px 20px 18px;background:rgba(255,255,255,.015);min-height:150px}
+  .f svg{width:38px;height:38px;margin-bottom:12px}
+  .f h3{font-weight:900;font-size:19px;letter-spacing:.04em;color:var(--cream)}
+  .f p{font-size:15px;line-height:1.4;color:var(--muted);margin-top:6px}
+  .f.hot{border-color:#5a4426}
+  .f.hot h3{color:var(--gold2)}
+</style></head><body>
+
+<!-- ============ BANNER ============ -->
+<div id="banner" class="card">
+  <div class="kicker">ODWAR · OPEN SOURCE · NO API KEY</div>
+  <div class="rule"></div>
+  <div class="title">YTLSBAT</div>
+  <div class="sub">BOT AUDIT</div>
+  <div class="tag">Was that livestream chat people, or scripts? Read the replay and find out.</div>
+  <div class="chips">CHAT REPLAY · PER-MINUTE STATS · SUSPICION SCORE · AD / PROMO SHARE · WORD CLOUD · ZIP REPORT</div>
+
+  <svg class="emblem" viewBox="0 0 330 330">
+    <defs>
+      <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ecd08f"/><stop offset="1" stop-color="#a87a35"/></linearGradient>
+      <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6e6243"/><stop offset="1" stop-color="#4a412c"/></linearGradient>
+      <radialGradient id="lens" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#0b4a5a"/><stop offset=".75" stop-color="#0d2a30"/><stop offset="1" stop-color="#132326"/></radialGradient>
+      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+    <!-- speech bubble -->
+    <path d="M40 40 h220 a26 26 0 0 1 26 26 v130 a26 26 0 0 1 -26 26 h-120 l-52 46 v-46 h-48 a26 26 0 0 1 -26 -26 v-130 a26 26 0 0 1 26 -26z"
+          fill="url(#g2)" stroke="#000" stroke-width="3"/>
+    <path d="M52 54 h204 a16 16 0 0 1 16 16 v122 a16 16 0 0 1 -16 16 h-206 a16 16 0 0 1 -16 -16 v-122 a16 16 0 0 1 16 -16z" fill="#15120d"/>
+    <!-- bars: chat activity, one burst flagged -->
+    <g>
+      <rect x="62"  y="150" width="18" height="44" rx="3" fill="url(#g1)"/>
+      <rect x="88"  y="128" width="18" height="66" rx="3" fill="url(#g1)"/>
+      <rect x="114" y="160" width="18" height="34" rx="3" fill="url(#g1)"/>
+      <rect x="140" y="80"  width="18" height="114" rx="3" fill="#e0866a"/>
+      <rect x="166" y="92"  width="18" height="102" rx="3" fill="#e0866a"/>
+      <rect x="192" y="140" width="18" height="54" rx="3" fill="url(#g1)"/>
+      <rect x="218" y="154" width="18" height="40" rx="3" fill="url(#g1)"/>
+      <rect x="244" y="132" width="18" height="62" rx="3" fill="url(#g1)"/>
+    </g>
+    <!-- magnifier lens -->
+    <line x1="250" y1="248" x2="300" y2="298" stroke="#000" stroke-width="22" stroke-linecap="round"/>
+    <line x1="250" y1="248" x2="300" y2="298" stroke="url(#g1)" stroke-width="14" stroke-linecap="round"/>
+    <circle cx="206" cy="200" r="64" fill="url(#lens)" stroke="#000" stroke-width="4" opacity=".93"/>
+    <circle cx="206" cy="200" r="52" fill="none" stroke="#00d4ff" stroke-width="3" opacity=".75"/>
+    <circle cx="206" cy="200" r="64" fill="none" stroke="url(#g1)" stroke-width="9"/>
+    <circle cx="206" cy="200" r="16" fill="#0b0b0c" stroke="#00d4ff" stroke-width="5" filter="url(#glow)"/>
+    <circle cx="200" cy="194" r="5" fill="#f3ebdd"/>
+  </svg>
+</div>
+
+<div style="height:30px"></div>
+
+<!-- ============ NUMBERS (real test run, see README) ============ -->
+<div id="numbers" class="card">
+  <div class="n" style="--c:var(--gold)"><b>3,602</b><span>chat messages read</span><i>7-hour replay, 446 authors</i></div>
+  <div class="n" style="--c:var(--gold)"><b>11 s</b><span>fetch + analyse</span><i>no browser, no login</i></div>
+  <div class="n" style="--c:var(--cream)"><b>12 %</b><span>ad / self-promo</span><i>member, join, sub, code ...</i></div>
+  <div class="n" style="--c:var(--coral)"><b>36 %</b><span>from 30 bot-like accounts</span><i>incl. the channel's own chat bot</i></div>
+  <div class="n" style="--c:var(--cyan)"><b>0</b><span>API units needed</span><i>key only for subscriber stats</i></div>
+</div>
+
+<div style="height:30px"></div>
+
+<!-- ============ BUILT (feature grid) ============ -->
+<div id="built" class="card">
+  <div class="f hot"><svg viewBox="0 0 24 24" fill="none" stroke="#d9aa55" stroke-width="1.8" stroke-linecap="round"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>
+    <h3>CHAT REPLAY</h3><p>Every message, superchat and membership from a finished stream, via yt-dlp.</p></div>
+  <div class="f"><svg viewBox="0 0 24 24" fill="none" stroke="#d9aa55" stroke-width="1.8" stroke-linecap="round"><path d="M3 20h18"/><path d="M5 16l4-6 4 3 6-8"/></svg>
+    <h3>ACTIVITY OVER TIME</h3><p>Messages per interval, unique authors, duplicate share. Smooth or sharp, you choose.</p></div>
+  <div class="f hot"><svg viewBox="0 0 24 24" fill="none" stroke="#e0866a" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 15h6"/></svg>
+    <h3>SUSPICION SCORE</h3><p>Short, fast, repeated, low-variety messages push an account up the list.</p></div>
+  <div class="f"><svg viewBox="0 0 24 24" fill="none" stroke="#d9aa55" stroke-width="1.8" stroke-linecap="round"><path d="M4 11v2a1 1 0 0 0 1 1h2l5 4V6L7 10H5a1 1 0 0 0-1 1z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>
+    <h3>AD / PROMO SHARE</h3><p>How much of the chat was "member", "join", "promo code" and friends, minute by minute.</p></div>
+  <div class="f"><svg viewBox="0 0 24 24" fill="none" stroke="#00d4ff" stroke-width="1.8" stroke-linecap="round"><path d="M3 17l5-5 4 3 9-9"/><path d="M3 20l5-3 4 1 9-5" stroke="#e0866a"/></svg>
+    <h3>ORGANIC VS AUTOMATED</h3><p>Two lines on one chart: likely people in blue, likely bots in red.</p></div>
+  <div class="f"><svg viewBox="0 0 24 24" fill="none" stroke="#d9aa55" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+    <h3>WHO SAID IT</h3><p>Rank the most repeated lines and break any of them down by author.</p></div>
+  <div class="f"><svg viewBox="0 0 24 24" fill="none" stroke="#d9aa55" stroke-width="1.8" stroke-linecap="round"><path d="M7 18a4 4 0 0 1 0-8 5 5 0 0 1 9.6-1.5A4 4 0 1 1 17 18z"/></svg>
+    <h3>WORD CLOUD</h3><p>The whole chat in one picture, full-resolution PNG download.</p></div>
+  <div class="f"><svg viewBox="0 0 24 24" fill="none" stroke="#d9aa55" stroke-width="1.8" stroke-linecap="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></svg>
+    <h3>REPORTS</h3><p>Static HTML report from the CLI, one-click ZIP from the GUI. Quota-safe by default.</p></div>
+</div>
+</body></html>
