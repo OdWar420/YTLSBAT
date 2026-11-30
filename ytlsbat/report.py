@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .score import bot_scores
-from .signals import gini_coefficient, top_repeated_phrases
+from .signals import STAFF_CLASSES, creation_clusters, gini_coefficient, stream_summary, top_repeated_phrases
 
 
 def safe_mkdir(path: str):
@@ -56,12 +56,24 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
     if not auth_df.empty and 'messages' in auth_df.columns:
         adf = auth_df.copy()
         adf['bot_score'] = bot_scores(adf)
-        topbots = adf.sort_values('bot_score', ascending=False)
+        is_staff = adf['author_class'].isin(STAFF_CLASSES) if 'author_class' in adf.columns else pd.Series(False, index=adf.index)
+        topbots = adf[~is_staff].sort_values('bot_score', ascending=False)
+        staff = adf[is_staff].sort_values('messages', ascending=False)
     else:
         topbots = pd.DataFrame()
+        staff = pd.DataFrame()
+    summary = stream_summary(df_chat, auth_df) if not auth_df.empty else {}
+    clusters = creation_clusters(auth_df) if not auth_df.empty else pd.DataFrame()
 
     def esc(s):
         return (str(s) if s is not None else '').replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')
+
+    def fmt(v):
+        if isinstance(v, (float, np.floating)):
+            if np.isnan(v):
+                return ''
+            return f'{v:,.0f}' if abs(v) >= 100 else f'{v:.2f}'
+        return v
 
     def table_html(df: pd.DataFrame, cols, max_rows: int = 50):
         if df is None or df.empty:
@@ -70,7 +82,7 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
         th = ''.join(f'<th>{esc(c)}</th>' for c in df2.columns)
         trs = []
         for _, row in df2.iterrows():
-            tds = ''.join(f'<td>{esc(row.get(c, ""))}</td>' for c in df2.columns)
+            tds = ''.join(f'<td>{esc(fmt(row.get(c, "")))}</td>' for c in df2.columns)
             trs.append(f'<tr>{tds}</tr>')
         return f'<table><thead><tr>{th}</tr></thead><tbody>' + ''.join(trs) + '</tbody></table>'
 
@@ -120,9 +132,32 @@ def render_report(meta: dict, df_chat: pd.DataFrame, ts_df: pd.DataFrame,
     html.append('<h2>Top repeated messages</h2>')
     html.append(table_html(phrase_df, ['phrase','count'], max_rows=25))
 
+    if summary.get('messages'):
+        html.append('<h2>Who is chatting</h2>')
+        html.append('<div class="kpi">')
+        html.append(f'<div class="k"><b>Viewer messages:</b> {summary["viewer_messages"]} from {summary["viewer_authors"]} accounts</div>')
+        html.append(f'<div class="k"><b>Bot-like viewer accounts:</b> {summary["bot_like_authors"]} '
+                    f'({summary["bot_like_share_of_viewer_msgs"] * 100:.1f} % of viewer messages)</div>')
+        html.append(f'<div class="k"><b>Channel staff &amp; chat bots:</b> {summary["staff_authors"]} accounts, {summary["staff_messages"]} messages (not counted as viewers)</div>')
+        html.append(f'<div class="k"><b>Default avatar:</b> {summary["default_avatar_share"] * 100:.0f} % of viewer accounts</div>')
+        html.append('</div>')
+
     html.append('<h2>Likely bot accounts (heuristic)</h2>')
-    cols = ['author','author_channel_id','messages','avg_gap_s','repetition_ratio','avg_len','msg_entropy','subs','video_count','bot_score']
+    cols = ['author','author_channel_id','messages','avg_gap_s','gap_cv','repetition_ratio','near_dup_ratio','avg_len',
+            'msg_entropy','default_avatar','autogen_handle','account_created','subs','video_count','bot_score']
     html.append(table_html(topbots, cols, max_rows=100))
+    html.append('<p class="note">gap_cv: how regular the timing is (close to 0 = clockwork). near_dup_ratio: share of messages '
+                'that repeat after ignoring case, punctuation and stretched letters. Owner, moderators and known chat bots '
+                '(StreamElements, Nightbot, ...) are listed separately below.</p>')
+
+    if not staff.empty:
+        html.append('<h2>Channel staff and chat bots</h2>')
+        html.append(table_html(staff, ['author', 'author_class', 'messages', 'avg_gap_s', 'repetition_ratio'], max_rows=50))
+
+    if not clusters.empty:
+        html.append('<h2>Accounts created close together</h2>')
+        html.append('<p class="note">Groups of 5+ chatting accounts created within 7 days of each other (from API enrichment).</p>')
+        html.append(table_html(clusters, ['start', 'end', 'accounts', 'messages'], max_rows=50))
     html.append('<p class="note">Quota note: YouTube Data API quotas reset daily at midnight Pacific Time (PT).</p>')
 
     html.append('</body></html>')
