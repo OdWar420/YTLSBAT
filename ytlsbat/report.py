@@ -208,6 +208,14 @@ def render_live_report(check, outdir: str) -> str:
         top = ''.join(f"<tr><td>{esc(r.author)}</td><td>{esc(r.author_class)}</td><td>{int(r.messages)}</td>"
                       f"<td>{r.repetition_ratio:.2f}</td></tr>" for r in a.itertuples())
     cpk = m.get('chatters_per_1000_viewers')
+    v = getattr(check, 'verdict', None) or {}
+    colors = {'far_below': '#b42318', 'below': '#b54708', 'normal': '#067647', 'unknown': '#555'}
+    verdict_html = ''
+    if v.get('sentences'):
+        items = ''.join(f'<li>{esc(t)}</li>' for t in v['sentences'])
+        verdict_html = (f'<div style="border-left:5px solid {colors.get(v.get("level"), "#555")};padding:6px 14px;margin:8px 0 18px;'
+                        f'background:#fafafa"><b>Compared with other live streams</b><ul>{items}</ul>'
+                        f'<span class="note">Baseline: {esc(v.get("baseline_source"))}</span></div>')
     html = f"""<!doctype html><html><head><meta charset="utf-8"><title>YTLSBAT live check</title>
 <style>body{{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:24px;max-width:1100px}}
 .kpi{{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0 18px}}.k{{padding:10px 14px;border:1px solid #eee;border-radius:10px;background:#fafafa}}
@@ -224,6 +232,7 @@ Checked {started}, {m.get('duration_min')} min, {m.get('samples')} viewer sample
 <div class="k"><div class="big">{m.get('messages_per_min', 0)}</div>messages per minute</div>
 <div class="k"><div class="big">{m.get('bot_like_share_of_viewer_msgs', 0) * 100:.0f} %</div>of viewer chat from bot-like accounts</div>
 </div>
+{verdict_html}
 {f'<img src="{img}">' if img else ''}
 <h2>Viewer jumps</h2>
 {'<table><tr><th>Minute</th><th>Viewers</th><th>Messages that minute</th><th>Chat follows?</th></tr>' + rows + '</table>' if rows else '<p>No viewer jumps of 25 % or more during the check.</p>'}

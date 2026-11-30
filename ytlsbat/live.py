@@ -35,6 +35,7 @@ class LiveCheck:
     authors: pd.DataFrame
     minutes: pd.DataFrame            # per-minute viewers / messages / chatters
     metrics: dict = field(default_factory=dict)
+    verdict: dict = field(default_factory=dict)
 
 
 def sample_viewers(url: str, ydl=None) -> tuple[int | None, dict]:
@@ -47,7 +48,7 @@ def sample_viewers(url: str, ydl=None) -> tuple[int | None, dict]:
     finally:
         if own:
             ydl.close()
-    keep = {k: info.get(k) for k in ('id', 'title', 'uploader', 'channel_id', 'live_status',
+    keep = {k: info.get(k) for k in ('id', 'title', 'uploader', 'channel_id', 'live_status', 'categories',
                                      'concurrent_view_count', 'view_count', 'webpage_url')}
     return info.get('concurrent_view_count'), keep
 

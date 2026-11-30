@@ -94,6 +94,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     check.chat.to_csv(os.path.join(args.out, 'chat.csv'), index=False)
     if not check.authors.empty:
         check.authors.to_csv(os.path.join(args.out, 'authors.csv'), index=False)
+    from .baseline import bucket, category_of, compare
+    check.metrics['category'] = category_of(check.meta)
+    check.metrics['bucket'] = bucket(check.metrics.get('avg_viewers'))
+    check.verdict = compare(check.metrics, check.metrics['category'])
     report = render_live_report(check, args.out)
     cid = save_live_check(check) if not args.no_store else None
 
@@ -105,6 +109,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(f"  Messages per minute ....... {m['messages_per_min']}")
     print(f"  Bot-like share of chat .... {m['bot_like_share_of_viewer_msgs'] * 100:.0f} %")
     print(f"  Viewer jumps chat ignored . {m['unmatched_jumps']}")
+    print()
+    for line in check.verdict['sentences']:
+        print(f'  - {line}')
+    print(f"    (baseline: {check.verdict.get('baseline_source')})")
     print()
     print(f'  Report: {report}' + (f'   (saved as check #{cid})' if cid else ''))
     return 0
@@ -121,6 +129,28 @@ def cmd_db(args: argparse.Namespace) -> int:
         when = time.strftime('%Y-%m-%d %H:%M', time.localtime(r['started'] or 0))
         print(f"#{r['id']:<4} {when}  {r['kind']:<5} {r['video_id']}  viewers {m.get('avg_viewers') or '-':>7}  "
               f"chatters/1k {m.get('chatters_per_1000_viewers') or '-':>6}  {str(r['title'] or '')[:50]}")
+    return 0
+
+
+def cmd_baseline(args: argparse.Namespace) -> int:
+    import json as _json
+    from .baseline import aggregate, collect, load_baseline, local_baseline_rows
+    if args.action == 'collect':
+        collect(n=args.streams, minutes=args.minutes, parallel=args.parallel,
+                workdir=os.path.join(args.out, 'baseline_runs'))
+        print(f'Local baseline now has {len(local_baseline_rows())} checks.')
+    elif args.action == 'export':
+        agg = aggregate(local_baseline_rows())
+        with open(args.file, 'w', encoding='utf-8') as fh:
+            _json.dump(agg, fh, indent=1)
+        print(f"Wrote {args.file} ({agg['n_checks']} checks, quantiles only, no stream names or IDs)")
+    else:  # show
+        base = load_baseline()
+        print(f"Baseline: {base.get('source')}")
+        for key, g in base.get('groups', {}).items():
+            q = g['chatters_per_1000_viewers']
+            if q.get('n'):
+                print(f"  {key:<18} n={q['n']:<4} chatters/1k  p10 {q['q10']:<7} median {q['q50']:<7} p90 {q['q90']}")
     return 0
 
 
@@ -149,6 +179,15 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument('--out', default='out', help='output directory (default: out)')
     c.add_argument('--no-store', action='store_true', help='do not save the result in the local database')
     c.set_defaults(func=cmd_check)
+
+    b = sub.add_parser('baseline', help='collect / show / export the comparison baseline')
+    b.add_argument('action', choices=['show', 'collect', 'export'])
+    b.add_argument('--streams', type=int, default=20, help='collect: number of live streams (default 20)')
+    b.add_argument('--minutes', type=float, default=5, help='collect: minutes per stream (default 5)')
+    b.add_argument('--parallel', type=int, default=6, help='collect: checks at the same time (default 6)')
+    b.add_argument('--out', default='out', help='collect: working directory')
+    b.add_argument('--file', default='baseline.json', help='export: output file')
+    b.set_defaults(func=cmd_baseline)
 
     d = sub.add_parser('db', help='list stored checks')
     d.add_argument('--limit', type=int, default=20)
