@@ -129,12 +129,13 @@ streamlit run ytlsbat_gui.py
   pip install -r requirements.txt
   ```
 - **Key libraries**:
-  - `yt-dlp`: grabs video metadata without API usage.
-  - `chat-downloader`: fetches chat replay (no API usage).
+  - `yt-dlp`: grabs video metadata **and the chat replay** (the `live_chat` track) without API usage.
+    YouTube changes often; if downloads start failing, first run `pip install -U yt-dlp`.
+    yt-dlp also recommends a JavaScript runtime for YouTube (e.g. [Deno](https://deno.com): `winget install DenoLand.Deno`).
   - `requests`: calls YouTube Data API (only if you provide a key).
   - `streamlit`, `plotly`, `wordcloud`: GUI and visuals.
 
-> Tip: If `chat-downloader` fails for certain videos, it’s often because the stream has no replay or YouTube is throttling. Try another stream, or re-run later.
+> Tip: If the chat download fails for certain videos, it’s often because the stream has no replay, is still live, or YouTube is throttling. Update yt-dlp, try another stream, or re-run later.
 
 ---
 ## Getting a YouTube Data API Key (Optional)
@@ -330,7 +331,7 @@ The score increases when an account:
 **“No chat replay” or empty chat**
 - Not all streams keep a replay. If `chat.csv` is empty, try another video or verify the URL.
 
-**`yt-dlp` / `chat-downloader` missing**
+**`yt-dlp` missing or outdated**
 - Install requirements again: `pip install -r requirements.txt`.
 
 **Streamlit says `experimental_rerun` doesn’t exist**
@@ -354,7 +355,7 @@ The score increases when an account:
 ---
 ## Data Dictionary (files)
 **`chat.csv`**
-- `timestamp` — seconds since start (numeric) or absolute timestamps converted to seconds.
+- `timestamp` — seconds since the stream started (pre-stream waiting-room chat is negative).
 - `time_text` — what YouTube showed (string, optional).
 - `author` — display name.
 - `author_channel_id` — channel ID (may be empty for some messages).
